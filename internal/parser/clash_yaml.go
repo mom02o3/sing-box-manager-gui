@@ -52,6 +52,11 @@ type ClashProxy struct {
 	CongestionController string `yaml:"congestion-controller,omitempty"`
 	UDPRelayMode         string `yaml:"udp-relay-mode,omitempty"`
 	ReduceRTT            bool   `yaml:"reduce-rtt,omitempty"`
+	// AnyTLS 特有
+	ClientFingerprint        string `yaml:"client-fingerprint,omitempty"`
+	IdleSessionCheckInterval int    `yaml:"idle-session-check-interval,omitempty"`
+	IdleSessionTimeout       int    `yaml:"idle-session-timeout,omitempty"`
+	MinIdleSession           int    `yaml:"min-idle-session,omitempty"`
 }
 
 // WSOpts WebSocket 选项
@@ -214,6 +219,25 @@ func convertClashProxy(proxy ClashProxy) (*storage.Node, error) {
 		}
 		extra["tls"] = tls
 
+	case "anytls":
+		if proxy.Server == "" || proxy.Port < 1 || proxy.Port > 65535 || proxy.Password == "" {
+			return nil, fmt.Errorf("AnyTLS 节点需要服务器地址、有效端口和密码")
+		}
+		if proxy.Fingerprint != "" {
+			return nil, fmt.Errorf("AnyTLS 节点暂不支持导入 Clash 证书指纹")
+		}
+		nodeType = "anytls"
+		extra["password"] = proxy.Password
+		if proxy.IdleSessionCheckInterval > 0 {
+			extra["idle_session_check_interval"] = strconv.Itoa(proxy.IdleSessionCheckInterval) + "s"
+		}
+		if proxy.IdleSessionTimeout > 0 {
+			extra["idle_session_timeout"] = strconv.Itoa(proxy.IdleSessionTimeout) + "s"
+		}
+		if proxy.MinIdleSession > 0 {
+			extra["min_idle_session"] = proxy.MinIdleSession
+		}
+
 	case "socks", "socks5":
 		nodeType = "socks"
 		extra["version"] = "5"
@@ -243,7 +267,7 @@ func convertClashProxy(proxy ClashProxy) (*storage.Node, error) {
 
 	// 订阅转换器可能给 TCP 节点附带其他传输层的空选项；只有 network 决定传输类型。
 	// sing-box 的普通 TCP 使用默认传输，不能生成 transport.type=tcp。
-	if network != "tcp" {
+	if network != "tcp" && nodeType != "anytls" {
 		transport := map[string]interface{}{
 			"type": network,
 		}
@@ -295,7 +319,7 @@ func convertClashProxy(proxy ClashProxy) (*storage.Node, error) {
 	}
 
 	// TLS 配置
-	if proxy.TLS {
+	if proxy.TLS || nodeType == "anytls" {
 		tls := map[string]interface{}{
 			"enabled": true,
 		}
@@ -318,10 +342,14 @@ func convertClashProxy(proxy ClashProxy) (*storage.Node, error) {
 			tls["alpn"] = proxy.ALPN
 		}
 
-		if proxy.Fingerprint != "" {
+		fingerprint := proxy.Fingerprint
+		if nodeType == "anytls" {
+			fingerprint = proxy.ClientFingerprint
+		}
+		if fingerprint != "" {
 			tls["utls"] = map[string]interface{}{
 				"enabled":     true,
-				"fingerprint": proxy.Fingerprint,
+				"fingerprint": fingerprint,
 			}
 		}
 
@@ -340,13 +368,9 @@ func convertClashProxy(proxy ClashProxy) (*storage.Node, error) {
 
 			// Reality 必须要有 uTLS 配置，如果没有设置则使用默认值
 			if _, ok := tls["utls"]; !ok {
-				fp := proxy.Fingerprint
-				if fp == "" {
-					fp = "chrome" // 默认使用 chrome fingerprint
-				}
 				tls["utls"] = map[string]interface{}{
 					"enabled":     true,
-					"fingerprint": fp,
+					"fingerprint": "chrome",
 				}
 			}
 		}

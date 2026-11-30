@@ -10,7 +10,7 @@ import (
 
 // builder 会把 Extra 原样并入出站，sing-box check 只判断配置合法，不判断是否越界；
 // 因此 Agent 写入的节点（手动、订阅）按协议与字段白名单校验，禁止本地文件引用与保留键覆盖。
-var agentNodeTypes = map[string]bool{"shadowsocks": true, "vmess": true, "vless": true, "trojan": true, "hysteria": true, "hysteria2": true, "tuic": true, "socks": true, "http": true}
+var agentNodeTypes = map[string]bool{"shadowsocks": true, "vmess": true, "vless": true, "trojan": true, "hysteria": true, "hysteria2": true, "tuic": true, "anytls": true, "socks": true, "http": true}
 
 var agentNodeTopFields = map[string]bool{
 	"method": true, "password": true, "plugin": true, "plugin_opts": true, "network": true, "udp_over_tcp": true, "multiplex": true,
@@ -20,8 +20,12 @@ var agentNodeTopFields = map[string]bool{
 	"zero_rtt_handshake": true, "heartbeat": true, "version": true, "username": true, "headers": true, "connect_timeout": true, "tcp_fast_open": true,
 }
 
-// 只有 http 出站的 path 是协议字段；其余类型的 path 只能出现在 transport 中。
-var agentNodeTypeOnly = map[string]string{"path": "http"}
+var agentNodeTypeOnly = map[string]string{
+	"path":                        "http",
+	"idle_session_check_interval": "anytls",
+	"idle_session_timeout":        "anytls",
+	"min_idle_session":            "anytls",
+}
 
 var agentNodeNested = map[string]map[string]bool{
 	"tls":       {"enabled": true, "disable_sni": true, "server_name": true, "insecure": true, "alpn": true, "min_version": true, "max_version": true, "cipher_suites": true, "certificate": true, "utls": true, "reality": true, "ech": true, "fragment": true, "record_fragment": true},

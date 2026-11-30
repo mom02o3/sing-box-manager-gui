@@ -19,6 +19,7 @@ func TestAgentNodeAllowlistAcceptsParsedLinks(t *testing.T) {
 		"trojan://secret@198.51.100.4:443?sni=t.example&type=ws&path=%2Fp&host=t.example#trojan",
 		"hysteria2://secret@198.51.100.5:443?sni=h.example&obfs=salamander&obfs-password=o&insecure=1#hy2",
 		"tuic://0b9c8f4e-2b2f-4f55-9a43-1b2c3d4e5f60:pass@198.51.100.6:443?congestion_control=bbr&alpn=h3&sni=u.example#tuic",
+		"anytls://secret@198.51.100.8/?sni=a.example&fp=chrome#anytls",
 		"socks5://user:pass@198.51.100.7:1080#socks",
 	}
 	for _, link := range links {
@@ -29,6 +30,18 @@ func TestAgentNodeAllowlistAcceptsParsedLinks(t *testing.T) {
 		if err := validateAgentNode(*node); err != nil {
 			t.Fatalf("%s rejected: %v (extra %v)", node.Type, err, node.Extra)
 		}
+	}
+}
+
+func TestAgentNodeAllowlistAcceptsAnyTLSSubscription(t *testing.T) {
+	nodes, err := parser.ParseSubscriptionContent(`proxies:
+  - {name: AnyTLS, type: anytls, server: a.example, port: 443, password: secret, idle-session-check-interval: 20, idle-session-timeout: 60, min-idle-session: 2}
+`)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("parse: nodes=%d err=%v", len(nodes), err)
+	}
+	if err := validateAgentNodes(nodes); err != nil {
+		t.Fatal(err)
 	}
 }
 
