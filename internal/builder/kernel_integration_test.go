@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,11 @@ func TestRealKernelGeneratedConfigurations(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	source, e := storage.ParseCustomRuleSetSource(json.RawMessage(`{"version":5,"rules":[{"domain_suffix":["ngrok-free.app","ngrok-agent.com","ngrok.com","ngrok.zendesk.com"]}]}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	customRuleSet := storage.CustomRuleSet{Tag: "custom-ngrok", Name: "ngrok", Source: source}
 	for _, mode := range []string{"desktop", "linux-desktop", "gateway", "dns-bypass"} {
 		t.Run(mode, func(t *testing.T) {
 			s := storage.DefaultSettings()
@@ -40,7 +46,12 @@ func TestRealKernelGeneratedConfigurations(t *testing.T) {
 			}
 			s.AllowLAN = true
 			s.Hosts = []storage.HostEntry{{ID: "h", Domain: "nas.lan", IPs: []string{"192.0.2.9"}, Enabled: true}}
-			b := NewConfigBuilder(s, []storage.Node{{Tag: "test-proxy", Type: "socks", Server: "203.0.113.2", ServerPort: 1080}}, nil, []storage.Rule{{Name: "source-protocol-range", Enabled: true, RuleType: "port_range", Values: []string{"6881:60000"}, SourceCIDRs: []string{"192.0.2.205"}, Network: []string{"udp"}, Protocol: []string{"stun"}, Outbound: "DIRECT"}}, nil).WithPlatform(platform).WithSingBoxVersion(string(version))
+			rules := []storage.Rule{
+				{Name: "source-protocol-range", Enabled: true, RuleType: "port_range", Values: []string{"6881:60000"}, SourceCIDRs: []string{"192.0.2.205"}, Network: []string{"udp"}, Protocol: []string{"stun"}, Outbound: "DIRECT"},
+				{Name: "ngrok", Enabled: true, RuleType: "rule_set", Values: []string{customRuleSet.Tag}, Outbound: "DIRECT"},
+			}
+			b := NewConfigBuilder(s, []storage.Node{{Tag: "test-proxy", Type: "socks", Server: "203.0.113.2", ServerPort: 1080}}, nil, rules, nil).
+				WithPlatform(platform).WithSingBoxVersion(string(version)).WithCustomRuleSets([]storage.CustomRuleSet{customRuleSet})
 			raw, e := b.BuildJSON()
 			if e != nil {
 				t.Fatal(e)

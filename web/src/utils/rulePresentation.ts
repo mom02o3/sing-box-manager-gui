@@ -43,12 +43,13 @@ export function describeMatch(rule: Match): { source: string; traffic: string; a
   return { source: source ? `来自 ${source}` : '所有来源', traffic: parts.join(' · ') || '全部流量', advanced: false };
 }
 
-export function customRuleMatch(rule: Rule): Match {
+export function customRuleMatch(rule: Rule, ruleSetNames: Record<string, string> = {}): Match {
   const match: Match = {
     source_ip_cidr: rule.source_cidrs, network: rule.network, protocol: rule.protocol,
     port: rule.ports, port_range: rule.port_ranges, process_name: rule.process_names,
   };
   if (rule.rule_type === 'geosite' || rule.rule_type === 'geoip') match.rule_set = (rule.values || []).map((value) => `${rule.rule_type}-${value}`);
+  else if (rule.rule_type === 'rule_set') match.rule_set = (rule.values || []).map(tag => ruleSetNames[tag] ?? tag);
   else if (rule.rule_type !== 'match') match[rule.rule_type] = rule.values;
   return match;
 }

@@ -119,12 +119,13 @@ type RouteRule map[string]interface{}
 
 // RuleSet 规则集
 type RuleSet struct {
-	Raw            map[string]any `json:"-"`
-	Tag            string         `json:"tag"`
-	Type           string         `json:"type"`
-	Format         string         `json:"format"`
-	URL            string         `json:"url,omitempty"`
-	DownloadDetour string         `json:"download_detour,omitempty"`
+	Raw            map[string]any               `json:"-"`
+	Tag            string                       `json:"tag"`
+	Type           string                       `json:"type"`
+	Format         string                       `json:"format,omitempty"`
+	Rules          []map[string]json.RawMessage `json:"rules,omitempty"`
+	URL            string                       `json:"url,omitempty"`
+	DownloadDetour string                       `json:"download_detour,omitempty"`
 }
 
 // ExperimentalConfig 实验性配置
@@ -156,6 +157,7 @@ type ConfigBuilder struct {
 	removedNodes   []storage.Node
 	filters        []storage.Filter
 	rules          []storage.Rule
+	customRuleSets []storage.CustomRuleSet
 	ruleGroups     []storage.RuleGroup
 	profile        CompatProfile
 	platform       string
@@ -179,6 +181,11 @@ func NewConfigBuilder(settings *storage.Settings, nodes []storage.Node, filters 
 // WithRemovedNodes 让显式删除操作在最终候选配置上检查仍在使用的节点。
 func (b *ConfigBuilder) WithRemovedNodes(nodes []storage.Node) *ConfigBuilder {
 	b.removedNodes = nodes
+	return b
+}
+
+func (b *ConfigBuilder) WithCustomRuleSets(sets []storage.CustomRuleSet) *ConfigBuilder {
+	b.customRuleSets = sets
 	return b
 }
 
@@ -210,7 +217,6 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 	}
 	config := &SingBoxConfig{
 		Log:       b.buildLog(),
-		DNS:       b.buildDNS(),
 		NTP:       b.buildNTP(),
 		Inbounds:  b.buildInbounds(),
 		Outbounds: b.buildOutbounds(),
@@ -223,6 +229,13 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 	}
 
 	if err := b.applyImported(config); err != nil {
+		return nil, err
+	}
+	config.DNS = b.buildDNS(config.Outbounds)
+	if err := b.applyImportedDNS(config.DNS); err != nil {
+		return nil, err
+	}
+	if err := b.addCustomRuleSets(config.Route); err != nil {
 		return nil, err
 	}
 	if err := b.validateOutbounds(config); err != nil {
@@ -318,7 +331,7 @@ func ParseSystemHosts() map[string][]string {
 }
 
 // buildDNS 构建 DNS 配置
-func (b *ConfigBuilder) buildDNS() *DNSConfig {
+func (b *ConfigBuilder) buildDNS(outbounds []Outbound) *DNSConfig {
 	proxyTag := "Proxy"
 	if b.settings.ProxyPlan != nil {
 		proxyTag = b.settings.ProxyPlan.Primary
@@ -338,7 +351,7 @@ func (b *ConfigBuilder) buildDNS() *DNSConfig {
 			}
 		}
 	}
-	rules := b.policyDNSRules()
+	rules := b.policyDNSRules(outbounds)
 	// 家庭网关使用真实地址，避免来源分组和远端 DNS 缓存混用 FakeIP。
 	if b.settings.DeploymentRole != "gateway" {
 		servers = append(servers, DNSServer{Tag: "dns_fakeip", Type: "fakeip", Inet4Range: "198.18.0.0/15", Inet6Range: "fc00::/18"})
@@ -962,6 +975,8 @@ func (b *ConfigBuilder) buildRoute() *RouteConfig {
 			routeRule["domain"] = rule.Values
 		case "ip_cidr":
 			routeRule["ip_cidr"] = rule.Values
+		case storage.CustomRuleSetType:
+			routeRule["rule_set"] = rule.Values
 		case "port":
 			// 将端口字符串转换为整数
 			var ports []uint16

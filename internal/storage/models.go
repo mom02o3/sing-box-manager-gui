@@ -85,7 +85,7 @@ type Rule struct {
 	ProcessNames []string `json:"process_names,omitempty"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
-	RuleType     string   `json:"rule_type"` // domain_suffix/domain_keyword/ip_cidr/geosite/geoip/port
+	RuleType     string   `json:"rule_type"` // domain_suffix/domain_keyword/ip_cidr/geosite/geoip/rule_set/port
 	Values       []string `json:"values"`    // 规则值列表
 	Outbound     string   `json:"outbound"`  // 目标出站
 	Enabled      bool     `json:"enabled"`
@@ -197,14 +197,15 @@ type ConfigPatch struct {
 
 // AppData 应用数据
 type AppData struct {
-	SchemaVersion int            `json:"schema_version"`
-	Subscriptions []Subscription `json:"subscriptions"`
-	ManualNodes   []ManualNode   `json:"manual_nodes"`
-	Filters       []Filter       `json:"filters"`
-	Rules         []Rule         `json:"rules"`
-	RuleGroups    []RuleGroup    `json:"rule_groups"`
-	Settings      *Settings      `json:"settings"`
-	ConfigPatch   *ConfigPatch   `json:"config_patch,omitempty"`
+	SchemaVersion  int             `json:"schema_version"`
+	Subscriptions  []Subscription  `json:"subscriptions"`
+	ManualNodes    []ManualNode    `json:"manual_nodes"`
+	Filters        []Filter        `json:"filters"`
+	Rules          []Rule          `json:"rules"`
+	CustomRuleSets []CustomRuleSet `json:"custom_rule_sets,omitempty"`
+	RuleGroups     []RuleGroup     `json:"rule_groups"`
+	Settings       *Settings       `json:"settings"`
+	ConfigPatch    *ConfigPatch    `json:"config_patch,omitempty"`
 }
 
 func (d *AppData) PatchState() ConfigPatch {

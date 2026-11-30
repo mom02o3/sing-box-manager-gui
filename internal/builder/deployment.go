@@ -76,6 +76,9 @@ func (b *ConfigBuilder) validate() error {
 		return err
 	}
 	for _, r := range b.rules {
+		if err := storage.ValidateCustomRuleSetReference(r, b.customRuleSets, b.settings.ImportedPolicy); err != nil {
+			return fmt.Errorf("规则 %s: %w", r.Name, err)
+		}
 		if r.Enabled {
 			if err := storage.ValidateRule(r, b.settings.DeploymentRole == "gateway"); err != nil {
 				return fmt.Errorf("规则 %s: %w", r.Name, err)
@@ -183,7 +186,7 @@ func (b *ConfigBuilder) deviceRouteRules() []RouteRule {
 	}
 	return rules
 }
-func (b *ConfigBuilder) policyDNSRules() []DNSRule {
+func (b *ConfigBuilder) policyDNSRules(outbounds []Outbound) []DNSRule {
 	rules := []DNSRule{}
 	if b.settings.DeploymentRole == "gateway" {
 		for _, d := range storage.EffectiveDevices(b.settings) {
@@ -213,14 +216,20 @@ func (b *ConfigBuilder) policyDNSRules() []DNSRule {
 		if !r.Enabled || len(r.Network)+len(r.Protocol)+len(r.Ports)+len(r.PortRanges)+len(r.ProcessNames) > 0 {
 			continue
 		}
-		if r.Outbound != "DIRECT" && r.Outbound != "Proxy" && r.Outbound != "REJECT" {
+		kind := ""
+		if r.RuleType == storage.CustomRuleSetType {
+			kind = DNSBypassOutboundKind(outbounds, r.Outbound)
+		} else {
+			kind = map[string]string{"DIRECT": "direct", "Proxy": "proxy", "REJECT": "reject"}[r.Outbound]
+		}
+		if kind == "" {
 			continue
 		}
 		dr := DNSRule{SourceCIDRs: r.SourceCIDRs, Action: "route", Server: "dns_proxy"}
-		if r.Outbound == "DIRECT" {
+		if kind == "direct" {
 			dr.Server = "dns_direct"
 		}
-		if r.Outbound == "REJECT" {
+		if kind == "reject" {
 			dr.Server = ""
 			dr.Action = "reject"
 		}
@@ -235,6 +244,8 @@ func (b *ConfigBuilder) policyDNSRules() []DNSRule {
 			for _, v := range r.Values {
 				dr.RuleSet = append(dr.RuleSet, "geosite-"+v)
 			}
+		case storage.CustomRuleSetType:
+			dr.RuleSet = r.Values
 		default:
 			continue
 		}
@@ -427,7 +438,12 @@ func (b *ConfigBuilder) applyImported(c *SingBoxConfig) error {
 	for _, r := range p.RuleSets {
 		c.Route.RuleSet = append(c.Route.RuleSet, RuleSet{Raw: r})
 	}
-	if p.DNS != nil && !b.dnsBypass() {
+	return nil
+}
+
+func (b *ConfigBuilder) applyImportedDNS(config *DNSConfig) error {
+	p := b.settings.ImportedPolicy
+	if p != nil && p.DNS != nil && !b.dnsBypass() {
 		raw := deepMap(p.DNS)
 		raw["independent_cache"] = true
 		servers, _ := raw["servers"].([]any)
@@ -438,7 +454,7 @@ func (b *ConfigBuilder) applyImported(c *SingBoxConfig) error {
 				existing[tag] = true
 			}
 		}
-		for _, s := range c.DNS.Servers {
+		for _, s := range config.Servers {
 			if existing[s.Tag] {
 				return fmt.Errorf("导入 DNS 保留标签冲突: %s", s.Tag)
 			}
@@ -453,7 +469,7 @@ func (b *ConfigBuilder) applyImported(c *SingBoxConfig) error {
 		raw["servers"] = servers
 		var rules []any
 		// 管理器 hosts 和来源策略先执行，保留旧 DNS 的相对次序。
-		for _, r := range c.DNS.Rules {
+		for _, r := range config.Rules {
 			if r.Server != "dns_fakeip" {
 				bytes, _ := json.Marshal(r)
 				var v any
@@ -464,7 +480,7 @@ func (b *ConfigBuilder) applyImported(c *SingBoxConfig) error {
 		prior, _ := raw["rules"].([]any)
 		rules = append(rules, prior...)
 		raw["rules"] = rules
-		c.DNS.Raw = raw
+		config.Raw = raw
 	}
 	return nil
 }

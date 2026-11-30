@@ -247,6 +247,13 @@ func (b *ConfigBuilder) domainRuleSet(tag string) bool {
 			return true
 		}
 	}
+	if !b.settings.ImportedPolicy.HasRuleSet(tag) {
+		for _, set := range b.customRuleSets {
+			if set.Tag == tag {
+				return true
+			}
+		}
+	}
 	return false
 }
 
@@ -257,9 +264,6 @@ func DNSBypassOutboundKind(outbounds []Outbound, tag string) string {
 
 // 混有代理和直连的动态选择组保守返回 FakeIP，连接时仍可选择 DIRECT。
 func dnsOutboundKind(outbounds []Outbound, tag string, visiting map[string]bool) string {
-	if tag == "REJECT" {
-		return "reject"
-	}
 	if visiting[tag] {
 		return "proxy"
 	}
@@ -284,6 +288,10 @@ func dnsOutboundKind(outbounds []Outbound, tag string, visiting map[string]bool)
 			}
 			return kind
 		}
+		return "proxy"
+	}
+	if tag == "REJECT" {
+		return "reject"
 	}
 	return "proxy"
 }

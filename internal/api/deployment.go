@@ -60,8 +60,8 @@ func (s *Server) buildData(data *storage.AppData, preview bool) (string, error) 
 }
 
 func buildPublishedConfig(b *builder.ConfigBuilder, data *storage.AppData) (string, error) {
-	raw, _, err := renderConfig(b, data.Settings, data.PatchState().Published)
-	return raw, err
+	rendered, err := renderConfig(b, data.Settings, data.PatchState().Published)
+	return rendered.raw, err
 }
 
 func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.ConfigBuilder {
@@ -80,7 +80,8 @@ func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.Confi
 			nodes = append(nodes, n.Node)
 		}
 	}
-	b := builder.NewConfigBuilder(settings, nodes, data.Filters, data.Rules, data.RuleGroups).WithPlatform(s.platform)
+	b := builder.NewConfigBuilder(settings, nodes, data.Filters, data.Rules, data.RuleGroups).
+		WithPlatform(s.platform).WithCustomRuleSets(data.CustomRuleSets)
 	if version, err := s.processManager.Version(); err == nil {
 		b.WithSingBoxVersion(version)
 	} else if preview && settings.DeploymentRole == "gateway" {

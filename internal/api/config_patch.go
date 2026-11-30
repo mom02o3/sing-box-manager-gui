@@ -12,24 +12,36 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
-func renderConfig(b *builder.ConfigBuilder, settings *storage.Settings, text string) (string, []configpatch.Change, error) {
+type renderedConfig struct {
+	raw                 string
+	changes             []configpatch.Change
+	addedCustomRuleSets []string
+}
+
+func renderConfig(b *builder.ConfigBuilder, settings *storage.Settings, text string) (renderedConfig, error) {
 	base, err := b.BuildJSON()
 	if err != nil || text == "" {
-		return base, nil, err
+		return renderedConfig{raw: base}, err
 	}
 	patch, err := configpatch.Parse(text)
 	if err != nil {
-		return "", nil, err
+		return renderedConfig{}, err
 	}
 	raw, changes, err := patch.ApplyWithChanges(base)
-	if err == nil && raw != base {
-		err = validatePatchedConfig(base, raw, settings)
+	result := renderedConfig{raw: raw, changes: changes}
+	if err != nil || raw == base {
+		return result, err
 	}
-	return raw, changes, err
+	result.raw, result.addedCustomRuleSets, err = b.ResolvePatchedCustomRuleSets(raw)
+	if err == nil {
+		err = validatePatchedConfig(base, result.raw, settings)
+	}
+	return result, err
 }
 
 func (s *Server) buildPatchDraft(data *storage.AppData, preview bool) (string, []configpatch.Change, error) {
-	return renderConfig(s.dataBuilder(data, preview), data.Settings, data.PatchState().Draft)
+	rendered, err := renderConfig(s.dataBuilder(data, preview), data.Settings, data.PatchState().Draft)
+	return rendered.raw, rendered.changes, err
 }
 
 func patchRevision(patch storage.ConfigPatch) string {

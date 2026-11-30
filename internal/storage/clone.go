@@ -1,5 +1,11 @@
 package storage
 
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+)
+
 // 订阅节点占数据体积的绝大部分；JSON 往返克隆在路由器上每次需要数十毫秒和数 MB 临时内存。
 // 写入入口先用 clone 规范为 JSON 类型，之后的读取只需按 JSON 值结构复制。
 
@@ -75,19 +81,36 @@ func cloneManualNodes(nodes []ManualNode) []ManualNode {
 	return result
 }
 
-// cloneData 只对节点使用结构复制，其余体积小的部分沿用 JSON 克隆以免遗漏新增字段。
+func cloneCustomRuleSets(sets []CustomRuleSet) []CustomRuleSet {
+	result := slices.Clone(sets)
+	for i := range result {
+		rules := result[i].Source.Rules
+		result[i].Source.Rules = make([]map[string]json.RawMessage, len(rules))
+		for j, rule := range rules {
+			fields := make(map[string]json.RawMessage, len(rule))
+			for key, value := range rule {
+				fields[key] = bytes.Clone(value)
+			}
+			result[i].Source.Rules[j] = fields
+		}
+	}
+	return result
+}
+
+// 只对小对象使用 JSON 往返，减少读取大订阅和规则集时的开销。
 func cloneData(d *AppData) *AppData {
 	if d == nil {
 		return nil
 	}
 	return &AppData{
-		SchemaVersion: d.SchemaVersion,
-		Subscriptions: cloneSubscriptions(d.Subscriptions),
-		ManualNodes:   cloneManualNodes(d.ManualNodes),
-		Filters:       clone(d.Filters),
-		Rules:         clone(d.Rules),
-		RuleGroups:    clone(d.RuleGroups),
-		Settings:      clone(d.Settings),
-		ConfigPatch:   clone(d.ConfigPatch),
+		SchemaVersion:  d.SchemaVersion,
+		Subscriptions:  cloneSubscriptions(d.Subscriptions),
+		ManualNodes:    cloneManualNodes(d.ManualNodes),
+		Filters:        clone(d.Filters),
+		Rules:          clone(d.Rules),
+		CustomRuleSets: cloneCustomRuleSets(d.CustomRuleSets),
+		RuleGroups:     clone(d.RuleGroups),
+		Settings:       clone(d.Settings),
+		ConfigPatch:    clone(d.ConfigPatch),
 	}
 }

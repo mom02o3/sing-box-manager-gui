@@ -15,7 +15,7 @@ import {
 import { AppSelect, SelectItem } from '../components/AppSelect';
 import { Plus, CheckCircle, XCircle } from 'lucide-react';
 import { useStore } from '../store';
-import { ruleSetApi } from '../api';
+import { errorMessage, ruleSetApi } from '../api';
 import type { Rule, RuleGroup } from '../store';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
@@ -23,7 +23,9 @@ import { parseList } from '../utils/lists';
 import { toast } from '../components/Toast';
 import RuleOverview from '../components/RuleOverview';
 import DomainBlocklistEditor from '../components/DomainBlocklistEditor';
+import CustomRuleSetManager from '../components/CustomRuleSetManager';
 import { domainBlocklistID } from '../api/domainBlocklist';
+import { customRuleSetsApi, type CustomRuleSetSummary } from '../api/customRuleSets';
 import { createSTUNRule, isScopedSTUNRule, isSTUNOutboundAllowed, validateSTUNRule } from '../utils/rulePolicy';
 
 // 规则集验证结果类型
@@ -47,6 +49,7 @@ const ruleTypeOptions = [
   { value: 'ip_cidr', label: 'IP 段 (ip_cidr)' },
   { value: 'geosite', label: 'GeoSite 规则集' },
   { value: 'geoip', label: 'GeoIP 规则集' },
+  { value: 'rule_set', label: '自定义规则集' },
   { value: 'port', label: '端口 (port)' },
   { value: 'port_range', label: '目标端口范围 (port_range)' },
   { value: 'match', label: '联合条件 (match)' },
@@ -98,6 +101,10 @@ export default function Rules() {
   const [requireSource, setRequireSource] = useState(false);
   const [sourceText, setSourceText] = useState('');
   const [blocklistOpen, setBlocklistOpen] = useState(false);
+  const [ruleSetManagerOpen, setRuleSetManagerOpen] = useState(false);
+  const [customRuleSets, setCustomRuleSets] = useState<CustomRuleSetSummary[] | null>(null);
+  const [customRuleSetError, setCustomRuleSetError] = useState('');
+  const customRuleSetRequest = useRef<AbortController | null>(null);
 
   // 规则集验证状态
   const [validationResults, setValidationResults] = useState<Record<string, ValidationResult>>({});
@@ -113,6 +120,23 @@ export default function Rules() {
     fetchManualNodes();
     fetchSettings();
   }, [fetchRuleGroups, fetchRules, fetchFilters, fetchCountryGroups, fetchSubscriptions, fetchManualNodes, fetchSettings]);
+
+  const refreshCustomRuleSets = useCallback(() => {
+    customRuleSetRequest.current?.abort();
+    const request = new AbortController();
+    customRuleSetRequest.current = request;
+    setCustomRuleSetError('');
+    void customRuleSetsApi.list(request.signal).then(sets => {
+      if (!request.signal.aborted) setCustomRuleSets(sets);
+    }).catch(cause => {
+      if (!request.signal.aborted) setCustomRuleSetError(errorMessage(cause, '无法读取自定义规则集'));
+    });
+  }, []);
+
+  useEffect(() => {
+    refreshCustomRuleSets();
+    return () => customRuleSetRequest.current?.abort();
+  }, [refreshCustomRuleSets]);
 
   // 验证规则集（防抖）
   const validateRuleSet = useCallback(async (type: 'geosite' | 'geoip', names: string[]) => {
@@ -245,6 +269,7 @@ export default function Rules() {
   };
 
   const handleAddRule = () => {
+    refreshCustomRuleSets();
     setSTUNTemplate(false);
     setRequireSource(false);
     setSourceText('');
@@ -260,6 +285,7 @@ export default function Rules() {
     if (rule.id === domainBlocklistID && rule.rule_type === 'domain' && rule.outbound === 'REJECT' && ![rule.source_cidrs, rule.network, rule.protocol, rule.ports, rule.port_ranges, rule.process_names].some(values => values?.length)) {
       setBlocklistOpen(true); return;
     }
+    refreshCustomRuleSets();
     const scopedSTUN = isScopedSTUNRule(rule);
     setRequireSource(scopedSTUN);
     setSTUNTemplate(scopedSTUN && !validateSTUNRule(rule, getSTUNOutboundOptions().map((option) => option.value)));
@@ -268,7 +294,7 @@ export default function Rules() {
     setFormData({
       name: rule.name,
       rule_type: rule.rule_type,
-      values: rule.values,
+      values: rule.values || [],
       outbound: rule.outbound,
       enabled: rule.enabled,
       priority: rule.priority,
@@ -279,7 +305,7 @@ export default function Rules() {
       port_ranges: rule.port_ranges || [],
       process_names: rule.process_names || [],
     });
-    setValuesText((rule.values || []).join('\n'));
+    setValuesText(rule.rule_type === 'rule_set' ? '' : (rule.values || []).join('\n'));
     setPortsText((rule.ports || []).join(', '));
     setValidationResults({});
     onOpen();
@@ -337,7 +363,7 @@ export default function Rules() {
 
     const ruleData = {
       ...formData,
-      values,
+      values: formData.rule_type === 'rule_set' ? formData.values : values,
       ports: parseList(portsText).map(Number),
     };
     if (requireSource && !ruleData.source_cidrs?.length) {
@@ -369,6 +395,11 @@ export default function Rules() {
     setOverviewRevision((value) => value + 1);
   };
 
+  const selectedCustomRuleSet = customRuleSets?.find(set => set.tag === formData.values[0]);
+  const missingMatchValue = formData.rule_type === 'rule_set'
+    ? !selectedCustomRuleSet
+    : formData.rule_type !== 'match' && !valuesText.trim();
+
   return (
     <div className="space-y-6">
       {/* 极客头部与操作按钮 */}
@@ -386,6 +417,10 @@ export default function Rules() {
 
         <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
           <Button size="sm" className="rounded border border-zinc-200 bg-white text-zinc-700 dark:border-white/10 dark:bg-[#12141d] dark:text-zinc-200" onPress={() => setBlocklistOpen(true)}>编辑拦截集合</Button>
+          <Button size="sm" className="rounded border border-zinc-200 bg-white text-zinc-700 dark:border-white/10 dark:bg-[#12141d] dark:text-zinc-200" onPress={() => {
+            refreshCustomRuleSets();
+            setRuleSetManagerOpen(true);
+          }}>自定义规则集</Button>
           <Button
             size="sm"
             className="rounded-[3px] font-mono text-xs border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#12141d] hover:bg-zinc-100 dark:hover:bg-[#181c28] text-zinc-700 dark:text-zinc-300 shadow-2xs"
@@ -413,11 +448,26 @@ export default function Rules() {
       )}
 
       <DomainBlocklistEditor isOpen={blocklistOpen} onClose={() => setBlocklistOpen(false)} onSaved={() => { void fetchRules(); setOverviewRevision(value => value + 1); }} />
+      {ruleSetManagerOpen && (
+        <CustomRuleSetManager
+          sets={customRuleSets}
+          loadError={customRuleSetError}
+          onReload={refreshCustomRuleSets}
+          onUpdated={sets => {
+            customRuleSetRequest.current?.abort();
+            setCustomRuleSets(sets);
+            setCustomRuleSetError('');
+            setOverviewRevision(value => value + 1);
+          }}
+          onClose={() => setRuleSetManagerOpen(false)}
+        />
+      )}
       <RuleOverview
         onEditBlocklist={() => setBlocklistOpen(true)}
         autoApply={autoApply}
         revision={overviewRevision}
         rules={rules}
+        ruleSetNames={Object.fromEntries((customRuleSets || []).map(set => [set.tag, set.name]))}
         groups={ruleGroups}
         outbounds={settings?.imported_policy?.outbounds}
         outboundOptions={getAllOutboundOptions()}
@@ -470,7 +520,10 @@ export default function Rules() {
                 <AppSelect
                   label="匹配类型 (Rule Type)"
                   selectedKeys={[formData.rule_type]}
-                  onChange={(e) => setFormData({ ...formData, rule_type: e.target.value })}
+                  onChange={(e) => {
+                    const type = e.target.value;
+                    if (type) setFormData({ ...formData, rule_type: type, values: type === formData.rule_type ? formData.values : [] });
+                  }}
                 >
                   {ruleTypeOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
@@ -486,7 +539,31 @@ export default function Rules() {
                 </p>
               )}
 
-              {formData.rule_type !== 'match' ? (
+              {formData.rule_type === 'rule_set' ? (
+                <div className="space-y-2">
+                  {customRuleSets?.length ? (
+                    <AppSelect
+                      label="规则集"
+                      selectedKeys={selectedCustomRuleSet ? [selectedCustomRuleSet.tag] : []}
+                      onChange={event => setFormData({ ...formData, values: event.target.value ? [event.target.value] : [] })}
+                    >
+                      {customRuleSets.map(set => <SelectItem key={set.tag} textValue={set.name}>{set.name}</SelectItem>)}
+                    </AppSelect>
+                  ) : null}
+                  {customRuleSetError ? (
+                    <div className="flex items-center gap-2">
+                      <p role="alert" className="text-xs text-danger">{customRuleSetError}</p>
+                      <Button size="sm" variant="light" onPress={refreshCustomRuleSets}>重试</Button>
+                    </div>
+                  ) : !customRuleSets ? (
+                    <Spinner size="sm" aria-label="正在读取自定义规则集" />
+                  ) : !customRuleSets.length ? (
+                    <p className="text-xs text-default-500">请先在分流规则页的「自定义规则集」中导入 JSON。</p>
+                  ) : formData.values.length > 0 && !selectedCustomRuleSet ? (
+                    <p role="alert" className="text-xs text-danger">规则集已不存在，请重新选择。</p>
+                  ) : null}
+                </div>
+              ) : formData.rule_type !== 'match' ? (
                 <Textarea
                   label="规则匹配值 (Values)"
                   placeholder={
@@ -678,7 +755,7 @@ export default function Rules() {
               className="rounded-[2px] font-mono text-xs bg-[#ff5722] hover:bg-[#ff6e40] text-black font-semibold uppercase tracking-wider"
               onPress={handleSubmit}
               isLoading={submitting}
-              isDisabled={!formData.name.trim() || (requireSource && !formData.source_cidrs?.length) || (formData.rule_type !== 'match' && !valuesText.trim()) || isValidating || !allValidationsPassed()}
+              isDisabled={!formData.name.trim() || (requireSource && !formData.source_cidrs?.length) || missingMatchValue || isValidating || !allValidationsPassed()}
             >
               {editingRule ? '保存修改' : '确认添加'}
             </Button>

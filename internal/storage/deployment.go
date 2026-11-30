@@ -213,7 +213,7 @@ func ValidateSettings(s *Settings) error {
 }
 
 func ValidateRule(r Rule, gateway bool) error {
-	allowed := map[string]bool{"domain": true, "domain_suffix": true, "domain_keyword": true, "ip_cidr": true, "geosite": true, "geoip": true, "port": true, "port_range": true, "process_name": true, "match": true}
+	allowed := map[string]bool{"domain": true, "domain_suffix": true, "domain_keyword": true, "ip_cidr": true, "geosite": true, "geoip": true, CustomRuleSetType: true, "port": true, "port_range": true, "process_name": true, "match": true}
 	if !allowed[r.RuleType] {
 		return fmt.Errorf("未知规则类型")
 	}

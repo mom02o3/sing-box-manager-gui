@@ -25,6 +25,7 @@ interface Props {
   revision: number;
   autoApply: boolean;
   rules: Rule[];
+  ruleSetNames: Record<string, string>;
   groups: RuleGroup[];
   outbounds: unknown;
   outboundOptions: { value: string; label: string }[];
@@ -52,7 +53,7 @@ function savedRules(overview: Overview | null, props: Props): ReadableRule[] {
     inactive: overview?.role !== 'gateway' ? '仅网关模式使用' : undefined,
   }));
   const custom = [...props.rules].sort((a, b) => a.priority - b.priority).map((rule): ReadableRule => ({
-    id: `custom-${rule.id}`, title: rule.name, ...describeMatch(customRuleMatch(rule)),
+    id: `custom-${rule.id}`, title: rule.name, ...describeMatch(customRuleMatch(rule, props.ruleSetNames)),
     origin: '自定义', enabled: rule.enabled, outcome: outboundLabel(effective(rule.outbound), props.outbounds), rule,
   }));
   const groups = props.groups.map((group): ReadableRule => ({

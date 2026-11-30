@@ -216,6 +216,11 @@ func (s *Server) setupRoutes() {
 		api.POST("/rules", s.addRule)
 		api.PUT("/rules/:id", s.updateRule)
 		api.DELETE("/rules/:id", s.deleteRule)
+		api.GET("/custom-rule-sets", s.listCustomRuleSets)
+		api.GET("/custom-rule-sets/:tag", s.getCustomRuleSet)
+		api.POST("/custom-rule-sets", s.saveCustomRuleSet)
+		api.PUT("/custom-rule-sets/:tag", s.saveCustomRuleSet)
+		api.DELETE("/custom-rule-sets/:tag", s.deleteCustomRuleSet)
 
 		// 规则组管理
 		api.GET("/rule-groups", s.getRuleGroups)
@@ -474,7 +479,7 @@ func (s *Server) addRule(c *gin.Context) {
 	// 生成 ID
 	rule.ID = uuid.New().String()
 
-	if err := storage.ValidateRule(rule, s.store.GetSettings().DeploymentRole == "gateway"); err != nil {
+	if err := s.validateManagedRule(rule); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -502,7 +507,7 @@ func (s *Server) updateRule(c *gin.Context) {
 	}
 
 	rule.ID = id
-	if err := storage.ValidateRule(rule, s.store.GetSettings().DeploymentRole == "gateway"); err != nil {
+	if err := s.validateManagedRule(rule); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
