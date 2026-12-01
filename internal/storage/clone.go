@@ -84,6 +84,10 @@ func cloneManualNodes(nodes []ManualNode) []ManualNode {
 func cloneCustomRuleSets(sets []CustomRuleSet) []CustomRuleSet {
 	result := slices.Clone(sets)
 	for i := range result {
+		if result[i].Remote != nil {
+			remote := *result[i].Remote
+			result[i].Remote = &remote
+		}
 		rules := result[i].Source.Rules
 		result[i].Source.Rules = make([]map[string]json.RawMessage, len(rules))
 		for j, rule := range rules {

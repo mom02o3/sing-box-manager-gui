@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner, Textarea } from '@nextui-org/react';
-import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Radio, RadioGroup, Spinner, Textarea } from '@nextui-org/react';
+import { Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { errorMessage } from '../api';
 import { customRuleSetsApi, type CustomRuleSetSummary } from '../api/customRuleSets';
+import { formatJSON } from '../utils/formatJSON';
 import { toast } from './Toast';
 
 const matchLabels: Record<string, string> = {
@@ -11,6 +12,23 @@ const matchLabels: Record<string, string> = {
   domain_keyword: '域名关键字',
   domain_regex: '域名正则',
 };
+
+const ruleSetTemplate = JSON.stringify({
+  version: 1,
+  rules: [{ domain_suffix: ['example.com'] }],
+}, null, 2);
+
+interface RuleSetEditor {
+  tag?: string;
+  revision?: string;
+  name: string;
+  json: string;
+  remote: boolean;
+  url: string;
+  interval: string;
+}
+
+const newEditor: RuleSetEditor = { name: '', json: '', remote: false, url: '', interval: '1440' };
 
 interface Props {
   sets: CustomRuleSetSummary[] | null;
@@ -21,9 +39,10 @@ interface Props {
 }
 
 export default function CustomRuleSetManager({ sets, loadError, onReload, onUpdated, onClose }: Props) {
-  const [editor, setEditor] = useState<{ tag?: string; revision?: string; name: string; json: string } | null>(null);
+  const [editor, setEditor] = useState<RuleSetEditor | null>(null);
   const [deleting, setDeleting] = useState<CustomRuleSetSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
   const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -32,7 +51,11 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     setBusy(true);
     try {
       const { data, revision } = await customRuleSetsApi.get(set.tag);
-      setEditor({ tag: data.tag, revision, name: data.name, json: JSON.stringify(data.source, null, 2) });
+      setEditor({
+        ...newEditor, tag: data.tag, revision, name: data.name, json: JSON.stringify(data.source, null, 2),
+        remote: !!data.remote, url: data.remote?.url ?? '',
+        interval: data.remote ? String(data.remote.interval_minutes) : newEditor.interval,
+      });
     } catch (cause) {
       setError(errorMessage(cause, '读取规则集失败'));
     } finally {
@@ -58,19 +81,40 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     }
   };
 
+  const formatRuleSet = () => {
+    if (!editor) return;
+    try {
+      setEditor({ ...editor, json: formatJSON(editor.json) });
+      setError('');
+    } catch {
+      setError('JSON 语法有误，请修正后再格式化。');
+    }
+  };
+
   const save = async () => {
     if (!editor || busy) return;
     setError('');
-    let source: unknown;
-    try {
-      source = JSON.parse(editor.json);
-    } catch {
-      setError('JSON 格式有误，请检查后再保存');
-      return;
+    let source: unknown = undefined;
+    const interval = Number(editor.interval);
+    if (editor.remote) {
+      if (!editor.interval.trim() || !Number.isSafeInteger(interval) || interval < 0) {
+        setError('更新间隔须为非负整数分钟');
+        return;
+      }
+    } else {
+      try {
+        source = JSON.parse(editor.json);
+      } catch {
+        setError('JSON 格式有误，请检查后再保存');
+        return;
+      }
     }
     setBusy(true);
     try {
-      const result = await customRuleSetsApi.save(editor.name, source, editor.tag, editor.revision);
+      const result = await customRuleSetsApi.save({
+        name: editor.name, revision: editor.revision, source,
+        remote: editor.remote ? { url: editor.url, interval_minutes: interval } : undefined,
+      }, editor.tag);
       onUpdated(result.data);
       setEditor(null);
       if (result.application !== 'failed') {
@@ -80,6 +124,26 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     } catch (cause) {
       setError(errorMessage(cause, '保存规则集失败'));
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const refresh = async (set: CustomRuleSetSummary) => {
+    if (busy) return;
+    setBusy(true);
+    setRefreshing(set.tag);
+    setError('');
+    try {
+      const result = await customRuleSetsApi.refresh(set.tag);
+      onUpdated(result.data);
+      if (!result.refresh_error && result.application !== 'failed') {
+        toast.success(result.application === 'unchanged' ? '规则集已刷新，内容没有变化' :
+          result.application === 'applied' ? '规则集已刷新并应用' : '规则集已刷新');
+      }
+    } catch (cause) {
+      setError(errorMessage(cause, '刷新规则集失败'));
+    } finally {
+      setRefreshing(null);
       setBusy(false);
     }
   };
@@ -116,21 +180,44 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
           {editor ? (
             <>
               <Input label="规则集名称" variant="bordered" value={editor.name} isDisabled={busy} onValueChange={name => setEditor({ ...editor, name })} />
-              <div>
-                <input ref={fileInput} type="file" accept=".json,application/json" aria-label="规则集 JSON 文件" className="hidden" onChange={event => {
-                  void loadFile(event.currentTarget.files?.[0]);
-                  event.currentTarget.value = '';
-                }} />
-                <Button size="sm" variant="flat" startContent={<Upload size={15} />} isDisabled={busy} onPress={() => fileInput.current?.click()}>上传 JSON</Button>
-              </div>
-              <Textarea
-                label="规则集 JSON"
-                description="支持版本 1–5，识别完整域名、域名后缀、域名关键字和域名正则。"
-                placeholder={'{ "version": 1, "rules": [{ "domain_suffix": ["example.com"] }] }'}
-                variant="bordered" minRows={7} maxRows={14} isDisabled={busy}
-                classNames={{ input: 'font-mono text-xs' }}
-                value={editor.json} onValueChange={json => setEditor({ ...editor, json })}
-              />
+              <RadioGroup label="规则集来源" orientation="horizontal" isDisabled={busy}
+                value={editor.remote ? 'remote' : 'local'} onValueChange={value => setEditor({ ...editor, remote: value === 'remote' })}>
+                <Radio value="local">本地 JSON</Radio>
+                <Radio value="remote">远程 URL</Radio>
+              </RadioGroup>
+              {editor.remote ? (
+                <>
+                  <Input label="远程规则集 URL" type="url" placeholder="https://example.com/rules.json"
+                    description="填写 sing-box 域名规则集 JSON 的下载地址。"
+                    variant="bordered" isDisabled={busy} value={editor.url} onValueChange={url => setEditor({ ...editor, url })} />
+                  <Input label="更新间隔（分钟）" type="number" min={0} step={1}
+                    description="默认 1440 分钟（每天一次），填 0 时仅手动刷新。"
+                    variant="bordered" isDisabled={busy} value={editor.interval} onValueChange={interval => setEditor({ ...editor, interval })} />
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <input ref={fileInput} type="file" accept=".json,application/json" aria-label="规则集 JSON 文件" className="hidden" onChange={event => {
+                      void loadFile(event.currentTarget.files?.[0]);
+                      event.currentTarget.value = '';
+                    }} />
+                    <Button size="sm" variant="flat" startContent={<Upload size={15} />} isDisabled={busy} onPress={() => fileInput.current?.click()}>上传 JSON</Button>
+                    <Button size="sm" variant="flat" isDisabled={busy || !!editor.json.trim()} onPress={() => {
+                      setEditor({ ...editor, json: ruleSetTemplate });
+                      setError('');
+                    }}>填充模板</Button>
+                    <Button size="sm" variant="flat" isDisabled={busy || !editor.json.trim()} onPress={formatRuleSet}>格式化</Button>
+                  </div>
+                  <Textarea
+                    label="规则集 JSON"
+                    description="支持版本 1–5，识别完整域名、域名后缀、域名关键字和域名正则。"
+                    placeholder="粘贴 sing-box 规则集 JSON"
+                    variant="bordered" minRows={7} maxRows={14} isDisabled={busy}
+                    classNames={{ input: 'font-mono text-xs' }}
+                    value={editor.json} onValueChange={json => setEditor({ ...editor, json })}
+                  />
+                </>
+              )}
               {editor.tag && <p className="break-all text-xs text-default-500">规则集标签 <code>{editor.tag}</code></p>}
             </>
           ) : deleting ? (
@@ -159,8 +246,18 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
                         <p className="break-words text-xs text-default-600">
                           {set.references.length ? `引用自 ${set.references.join('、')}` : '尚未引用'}
                         </p>
+                        {set.remote && (
+                          <>
+                            <p className="break-words text-xs text-default-600">
+                              {`远程 JSON · ${set.remote.interval_minutes ? `每 ${set.remote.interval_minutes} 分钟` : '仅手动刷新'} · 上次成功 ${new Date(set.remote.last_success_at).toLocaleString()}`}
+                            </p>
+                            {set.remote.last_error && <p className="break-words text-xs text-danger" role="status">刷新失败，仍使用上次成功内容。{set.remote.last_error}</p>}
+                          </>
+                        )}
                       </div>
                       <div className="flex gap-1">
+                        {set.remote && <Button size="sm" variant="light" startContent={<RefreshCw size={13} />} isDisabled={busy} isLoading={refreshing === set.tag}
+                          aria-label={`刷新规则集 ${set.name}`} onPress={() => void refresh(set)}>刷新</Button>}
                         <Button size="sm" variant="light" startContent={<Pencil size={13} />} isDisabled={busy} aria-label={`编辑规则集 ${set.name}`} onPress={() => void openEditor(set)}>编辑</Button>
                         <Button size="sm" variant="light" color="danger" startContent={<Trash2 size={13} />} isDisabled={busy || !!set.references.length} aria-label={`删除规则集 ${set.name}`} onPress={() => { setError(''); setDeleting(set); }}>删除</Button>
                       </div>
@@ -175,11 +272,11 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
         <ModalFooter className="border-t border-default-200">
           <Button size="sm" variant="flat" isDisabled={busy} onPress={editor || deleting ? back : onClose}>{editor || deleting ? '返回' : '关闭'}</Button>
           {editor ? (
-            <Button size="sm" color="primary" isLoading={busy} isDisabled={!editor.name.trim() || !editor.json.trim()} onPress={() => void save()}>保存规则集</Button>
+            <Button size="sm" color="primary" isLoading={busy} isDisabled={!editor.name.trim() || !(editor.remote ? editor.url : editor.json).trim()} onPress={() => void save()}>保存规则集</Button>
           ) : deleting ? (
             <Button size="sm" color="danger" isLoading={busy} onPress={() => void remove()}>确认删除</Button>
           ) : (
-            <Button size="sm" color="primary" startContent={<Plus size={15} />} isDisabled={busy} onPress={() => { setError(''); setEditor({ name: '', json: '' }); }}>导入规则集</Button>
+            <Button size="sm" color="primary" startContent={<Plus size={15} />} isDisabled={busy} onPress={() => { setError(''); setEditor({ ...newEditor }); }}>导入规则集</Button>
           )}
         </ModalFooter>
       </ModalContent>
