@@ -44,17 +44,8 @@ func AdoptManagedNodes(data *storage.AppData) ([]string, error) {
 		}
 	}
 	existing := map[string]storage.Node{}
-	for _, s := range data.Subscriptions {
-		if s.Enabled {
-			for _, n := range s.Nodes {
-				existing[n.Tag] = n
-			}
-		}
-	}
-	for _, m := range data.ManualNodes {
-		if m.Enabled {
-			existing[m.Node.Tag] = m.Node
-		}
+	for _, node := range data.EnabledNodes() {
+		existing[node.Tag] = node
 	}
 	adopted := []string{}
 	visiting := map[string]bool{}

@@ -436,42 +436,15 @@ func (s *JSONStore) GetAllNodes() []Node {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var nodes []Node
-	// 添加订阅节点
-	for _, sub := range s.data.Subscriptions {
-		if sub.Enabled {
-			nodes = append(nodes, sub.Nodes...)
-		}
-	}
-	// 添加手动节点
-	for _, mn := range s.data.ManualNodes {
-		if mn.Enabled {
-			nodes = append(nodes, mn.Node)
-		}
-	}
-	return nodes
+	return s.data.EnabledNodes()
 }
 
 // GetNodesByCountry 按国家获取节点
 func (s *JSONStore) GetNodesByCountry(countryCode string) []Node {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	var nodes []Node
-	// 订阅节点
-	for _, sub := range s.data.Subscriptions {
-		if sub.Enabled {
-			for _, node := range sub.Nodes {
-				if node.Country == countryCode {
-					nodes = append(nodes, node)
-				}
-			}
-		}
-	}
-	// 手动节点
-	for _, mn := range s.data.ManualNodes {
-		if mn.Enabled && mn.Node.Country == countryCode {
-			nodes = append(nodes, mn.Node)
+	for _, node := range s.GetAllNodes() {
+		if node.Country == countryCode {
+			nodes = append(nodes, node)
 		}
 	}
 	return nodes
@@ -479,25 +452,10 @@ func (s *JSONStore) GetNodesByCountry(countryCode string) []Node {
 
 // GetCountryGroups 获取所有国家节点分组
 func (s *JSONStore) GetCountryGroups() []CountryGroup {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	countryCount := make(map[string]int)
-
-	// 统计订阅节点
-	for _, sub := range s.data.Subscriptions {
-		if sub.Enabled {
-			for _, node := range sub.Nodes {
-				if node.Country != "" {
-					countryCount[node.Country]++
-				}
-			}
-		}
-	}
-	// 统计手动节点
-	for _, mn := range s.data.ManualNodes {
-		if mn.Enabled && mn.Node.Country != "" {
-			countryCount[mn.Node.Country]++
+	for _, node := range s.GetAllNodes() {
+		if node.Country != "" {
+			countryCount[node.Country]++
 		}
 	}
 

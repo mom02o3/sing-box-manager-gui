@@ -1,6 +1,6 @@
 import { toast } from '../components/Toast';
 import { errorMessage } from '../api';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Card,
@@ -29,6 +29,9 @@ import type { Subscription, ManualNode, Node, Filter } from '../store';
 import ConfirmModal from '../components/ConfirmModal';
 import FilterMembers from '../components/FilterMembers';
 import { filterCandidates, matchesFilter } from '../utils/filterMembers';
+import SubscriptionExclusions from '../components/SubscriptionExclusions';
+import { subscriptionExclusionApi, type SubscriptionExclusion } from '../api/subscriptionExclusions';
+import { matchingExclusion, subscriptionsForGroups } from '../utils/subscriptionExclusions';
 
 type FilterForm = Omit<Filter, 'id'> & {
   includeText?: string;
@@ -83,6 +86,8 @@ const defaultNode: Node = {
 
 export default function Subscriptions() {
   const [params] = useSearchParams();
+  const requestedTab = params.get('tab');
+  const selectedTab = requestedTab === 'exclusions' || requestedTab === 'filters' ? requestedTab : 'subscriptions';
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'subscription' | 'node' | 'filter'; id: string } | null>(null);
   const {
     subscriptions,
@@ -115,6 +120,9 @@ export default function Subscriptions() {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [useProxy, setUseProxy] = useState(false);
+  const [exclusionID, setExclusionID] = useState('');
+  const [exclusions, setExclusions] = useState<SubscriptionExclusion[]>([]);
+  const groupSubscriptions = useMemo(() => subscriptionsForGroups(subscriptions, exclusions), [subscriptions, exclusions]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
 
@@ -159,11 +167,29 @@ export default function Subscriptions() {
     fetchFilters();
   }, [fetchSubscriptions, fetchManualNodes, fetchCountryGroups, fetchFilters]);
 
+  useEffect(() => {
+    let active = true;
+    void subscriptionExclusionApi.list().then(profiles => {
+      if (active) setExclusions(profiles);
+    }).catch(error => {
+      if (active) toast.error(errorMessage(error, '读取排除配置失败'));
+    });
+    return () => { active = false; };
+  }, []);
+
+  const saveExclusion = (profile: SubscriptionExclusion) => {
+    setExclusions(current => current.some(item => item.id === profile.id)
+      ? current.map(item => item.id === profile.id ? profile : item)
+      : [...current, profile]);
+    void fetchCountryGroups();
+  };
+
   const handleOpenAddSubscription = () => {
     setEditingSubscription(null);
     setName('');
     setUrl('');
     setUseProxy(false);
+    setExclusionID('');
     onSubOpen();
   };
 
@@ -172,6 +198,7 @@ export default function Subscriptions() {
     setName(sub.name);
     setUrl(sub.url);
     setUseProxy(sub.use_proxy ?? false);
+    setExclusionID(sub.exclusion_id ?? '');
     onSubOpen();
   };
 
@@ -181,9 +208,9 @@ export default function Subscriptions() {
     setIsSubmitting(true);
     try {
       if (editingSubscription) {
-        await updateSubscription(editingSubscription.id, name, url, useProxy);
+        await updateSubscription(editingSubscription.id, name, url, useProxy, exclusionID);
       } else {
-        await addSubscription(name, url, useProxy);
+        await addSubscription(name, url, useProxy, exclusionID);
       }
       setName('');
       setUrl('');
@@ -310,7 +337,7 @@ export default function Subscriptions() {
   const handleSaveFilter = async () => {
     if (!filterForm.name) return;
     if (!filterForm.all_nodes && !filterForm.subscriptions.length) { toast.error('请选择来源订阅，或开启全部节点来源'); return; }
-    if (filterConfig.enabled && !filterCandidates(subscriptions, manualNodes, filterConfig).some(({ node }) => matchesFilter(node, filterConfig))) {
+    if (filterConfig.enabled && !filterCandidates(groupSubscriptions, manualNodes, filterConfig).some(({ node }) => matchesFilter(node, filterConfig))) {
       toast.error('请选择至少一个可用节点，或先停用此过滤器');
       return;
     }
@@ -396,7 +423,7 @@ export default function Subscriptions() {
       ) : null}
 
       <Tabs
-        aria-label="节点管理" defaultSelectedKey={params.get('tab') === 'filters' ? 'filters' : 'subscriptions'}
+        aria-label="节点管理" defaultSelectedKey={selectedTab}
         variant="underlined"
         classNames={{
           tabList: "gap-6 border-b border-zinc-200 dark:border-white/[0.08] p-0 font-mono text-xs",
@@ -417,6 +444,7 @@ export default function Subscriptions() {
                 <SubscriptionCard
                   key={sub.id}
                   subscription={sub}
+                  exclusion={exclusions.find(profile => profile.id === sub.exclusion_id)}
                   onRefresh={() => handleRefresh(sub.id)}
                   onEdit={() => handleOpenEditSubscription(sub)}
                   onDelete={() => handleDeleteSubscription(sub.id)}
@@ -426,6 +454,15 @@ export default function Subscriptions() {
               ))}
             </div>
           )}
+        </Tab>
+
+        <Tab key="exclusions" title="排除配置">
+          <SubscriptionExclusions
+            profiles={exclusions}
+            subscriptions={subscriptions}
+            onSave={saveExclusion}
+            onDelete={id => setExclusions(current => current.filter(profile => profile.id !== id))}
+          />
         </Tab>
 
         <Tab key="manual" title="// 手动节点 (CUSTOM)">
@@ -583,7 +620,7 @@ export default function Subscriptions() {
       </Tabs>
 
       {/* 添加/编辑订阅弹窗 */}
-      <Modal isOpen={isSubOpen} onClose={onSubClose}>
+      <Modal isOpen={isSubOpen} onClose={onSubClose} scrollBehavior="inside">
         <ModalContent>
           <ModalHeader>{editingSubscription ? '编辑订阅' : '添加订阅'}</ModalHeader>
           <ModalBody>
@@ -613,6 +650,26 @@ export default function Subscriptions() {
                 启用后需要 sing-box 正在运行，拉取请求按当前分流规则选择出站。
               </p>
             </div>
+            <AppSelect
+              label="排除配置"
+              description="本订阅的节点先按所选配置筛选，再参与所有代理分组。"
+              selectedKeys={[exclusionID || 'none']}
+              onSelectionChange={keys => {
+                if (keys === 'all') return;
+                const id = Array.from(keys)[0];
+                setExclusionID(id && id !== 'none' ? String(id) : '');
+              }}
+              items={[{ id: 'none', name: '不使用排除配置' }, ...exclusions]}
+              disallowEmptySelection
+            >
+              {item => <SelectItem key={item.id}>{item.name}</SelectItem>}
+            </AppSelect>
+            {editingSubscription && (
+              <SubscriptionExclusionPreview
+                nodes={editingSubscription.nodes ?? []}
+                profile={exclusions.find(profile => profile.id === exclusionID)}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={onSubClose}>
@@ -800,7 +857,7 @@ export default function Subscriptions() {
               <FilterMembers
                 form={filterConfig}
                 onNodeTagsChange={node_tags => setFilterForm(current => ({ ...current, node_tags }))}
-                subscriptions={subscriptions}
+                subscriptions={groupSubscriptions}
                 manualNodes={manualNodes}
               />
               {filterForm.node_tags == null && <>
@@ -946,8 +1003,26 @@ export default function Subscriptions() {
   );
 }
 
+function SubscriptionExclusionPreview({ nodes, profile }: { nodes: Node[]; profile?: SubscriptionExclusion }) {
+  const excluded = nodes.flatMap(node => {
+    const keyword = matchingExclusion(node.tag, profile);
+    return keyword ? [{ tag: node.tag, keyword }] : [];
+  });
+  return (
+    <details className="rounded border border-default-200 px-3 py-2 text-sm">
+      <summary className="cursor-pointer">本订阅预览 · 可用 {nodes.length - excluded.length} 个 · 排除 {excluded.length} 个</summary>
+      {excluded.length > 0 ? (
+        <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto text-xs text-default-600">
+          {excluded.map((node, index) => <li className="break-words" key={index}>{node.tag} · 命中 {node.keyword}</li>)}
+        </ul>
+      ) : <p className="mt-2 text-xs text-default-500">当前节点均可参与分组。</p>}
+    </details>
+  );
+}
+
 interface SubscriptionCardProps {
   subscription: Subscription;
+  exclusion?: SubscriptionExclusion;
   onRefresh: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -955,7 +1030,7 @@ interface SubscriptionCardProps {
   loading: boolean;
 }
 
-function SubscriptionCard({ subscription: sub, onRefresh, onEdit, onDelete, onToggle, loading }: SubscriptionCardProps) {
+function SubscriptionCard({ subscription: sub, exclusion, onRefresh, onEdit, onDelete, onToggle, loading }: SubscriptionCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
   // 确保 nodes 是数组，处理 null 或 undefined 情况
@@ -1004,6 +1079,7 @@ function SubscriptionCard({ subscription: sub, onRefresh, onEdit, onDelete, onTo
             <p className="font-mono text-xs text-slate-600 dark:text-zinc-400 mt-1">
               UPDATED: {new Date(sub.updated_at).toLocaleString()}
               {sub.use_proxy && <span className="ml-2">· 代理拉取</span>}
+              {exclusion && <span className="ml-2">· 排除配置：{exclusion.name}</span>}
             </p>
           </div>
         </div>

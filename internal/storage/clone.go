@@ -107,14 +107,15 @@ func cloneData(d *AppData) *AppData {
 		return nil
 	}
 	return &AppData{
-		SchemaVersion:  d.SchemaVersion,
-		Subscriptions:  cloneSubscriptions(d.Subscriptions),
-		ManualNodes:    cloneManualNodes(d.ManualNodes),
-		Filters:        clone(d.Filters),
-		Rules:          clone(d.Rules),
-		CustomRuleSets: cloneCustomRuleSets(d.CustomRuleSets),
-		RuleGroups:     clone(d.RuleGroups),
-		Settings:       clone(d.Settings),
-		ConfigPatch:    clone(d.ConfigPatch),
+		SchemaVersion:          d.SchemaVersion,
+		Subscriptions:          cloneSubscriptions(d.Subscriptions),
+		SubscriptionExclusions: clone(d.SubscriptionExclusions),
+		ManualNodes:            cloneManualNodes(d.ManualNodes),
+		Filters:                clone(d.Filters),
+		Rules:                  clone(d.Rules),
+		CustomRuleSets:         cloneCustomRuleSets(d.CustomRuleSets),
+		RuleGroups:             clone(d.RuleGroups),
+		Settings:               clone(d.Settings),
+		ConfigPatch:            clone(d.ConfigPatch),
 	}
 }

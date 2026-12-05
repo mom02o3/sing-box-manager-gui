@@ -19,6 +19,7 @@ export interface Subscription {
   nodes: Node[];
   enabled: boolean;
   use_proxy?: boolean;
+  exclusion_id?: string;
 }
 
 export interface Node {
@@ -196,8 +197,8 @@ interface AppState {
   fetchServiceStatus: () => Promise<void>;
   fetchSystemInfo: () => Promise<void>;
 
-  addSubscription: (name: string, url: string, useProxy: boolean) => Promise<void>;
-  updateSubscription: (id: string, name: string, url: string, useProxy: boolean) => Promise<void>;
+  addSubscription: (name: string, url: string, useProxy: boolean, exclusionID: string) => Promise<void>;
+  updateSubscription: (id: string, name: string, url: string, useProxy: boolean, exclusionID: string) => Promise<void>;
   deleteSubscription: (id: string) => Promise<void>;
   refreshSubscription: (id: string) => Promise<void>;
   toggleSubscription: (id: string, enabled: boolean) => Promise<void>;
@@ -318,10 +319,11 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  addSubscription: async (name: string, url: string, useProxy: boolean) => {
+  addSubscription: async (name: string, url: string, useProxy: boolean, exclusionID: string) => {
     set({ loading: true });
     try {
-      await subscriptionApi.add(name, url, useProxy);
+      await subscriptionApi.add(name, url, useProxy, exclusionID);
+      void get().fetchCountryGroups();
       await get().fetchSubscriptions();
       toast.success('订阅添加成功');
     } catch (error) {
@@ -332,10 +334,11 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  updateSubscription: async (id: string, name: string, url: string, useProxy: boolean) => {
+  updateSubscription: async (id: string, name: string, url: string, useProxy: boolean, exclusionID: string) => {
     set({ loading: true });
     try {
-      await subscriptionApi.update(id, { name, url, use_proxy: useProxy });
+      await subscriptionApi.update(id, { name, url, use_proxy: useProxy, exclusion_id: exclusionID });
+      void get().fetchCountryGroups();
       await get().fetchSubscriptions();
       toast.success('订阅更新成功');
     } catch (error) {

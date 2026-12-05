@@ -15,8 +15,8 @@ import {
 import { AppSelect, SelectItem } from '../components/AppSelect';
 import { Plus, CheckCircle, XCircle } from 'lucide-react';
 import { useStore } from '../store';
-import { errorMessage, ruleSetApi } from '../api';
-import type { Rule, RuleGroup } from '../store';
+import { errorMessage, nodeApi, ruleSetApi } from '../api';
+import type { Node, Rule, RuleGroup } from '../store';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
 import { parseList } from '../utils/lists';
@@ -71,14 +71,10 @@ export default function Rules() {
     rules,
     filters,
     countryGroups,
-    subscriptions,
-    manualNodes,
     fetchRuleGroups,
     fetchRules,
     fetchFilters,
     fetchCountryGroups,
-    fetchSubscriptions,
-    fetchManualNodes,
     fetchSettings,
     toggleRuleGroup,
     updateRuleGroupOutbound,
@@ -102,9 +98,20 @@ export default function Rules() {
   const [sourceText, setSourceText] = useState('');
   const [blocklistOpen, setBlocklistOpen] = useState(false);
   const [ruleSetManagerOpen, setRuleSetManagerOpen] = useState(false);
+  const [nativeNodes, setNativeNodes] = useState<Node[]>([]);
   const [customRuleSets, setCustomRuleSets] = useState<CustomRuleSetSummary[] | null>(null);
   const [customRuleSetError, setCustomRuleSetError] = useState('');
   const customRuleSetRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void nodeApi.getAll().then(response => {
+      if (active) setNativeNodes(response.data.data ?? []);
+    }).catch(error => {
+      if (active) toast.error(errorMessage(error, '读取可用节点失败'));
+    });
+    return () => { active = false; };
+  }, []);
 
   // 规则集验证状态
   const [validationResults, setValidationResults] = useState<Record<string, ValidationResult>>({});
@@ -116,10 +123,8 @@ export default function Rules() {
     fetchRules();
     fetchFilters();
     fetchCountryGroups();
-    fetchSubscriptions();
-    fetchManualNodes();
     fetchSettings();
-  }, [fetchRuleGroups, fetchRules, fetchFilters, fetchCountryGroups, fetchSubscriptions, fetchManualNodes, fetchSettings]);
+  }, [fetchRuleGroups, fetchRules, fetchFilters, fetchCountryGroups, fetchSettings]);
 
   const refreshCustomRuleSets = useCallback(() => {
     customRuleSetRequest.current?.abort();
@@ -229,10 +234,6 @@ export default function Rules() {
         }
       }
     }
-    const nativeNodes = [
-      ...subscriptions.filter((subscription) => subscription.enabled).flatMap((subscription) => subscription.nodes || []),
-      ...manualNodes.filter((node) => node.enabled).map((node) => node.node),
-    ];
     if (settings?.proxy_plan?.managed_only) addOption('GLOBAL', 'GLOBAL（全部出口）');
     if (nativeNodes.length > 0 && !settings?.proxy_plan) {
       for (const group of ['Auto', 'Proxy', 'Final']) {

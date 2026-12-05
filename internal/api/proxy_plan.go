@@ -64,18 +64,10 @@ func (s *Server) prepareProxyPlan(data *storage.AppData, plan *storage.ProxyPlan
 		}
 		if plan.DefaultNode != "" {
 			found := false
-			for _, sub := range data.Subscriptions {
-				if sub.Enabled {
-					for _, node := range sub.Nodes {
-						if node.Tag == plan.DefaultNode {
-							found = true
-						}
-					}
-				}
-			}
-			for _, node := range data.ManualNodes {
-				if node.Enabled && node.Node.Tag == plan.DefaultNode {
+			for _, node := range data.EnabledNodes() {
+				if node.Tag == plan.DefaultNode {
 					found = true
+					break
 				}
 			}
 			if !found {

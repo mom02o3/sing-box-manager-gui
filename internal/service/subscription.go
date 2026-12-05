@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/xiaobei/singbox-manager/internal/parser"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 	"github.com/xiaobei/singbox-manager/pkg/utils"
@@ -33,32 +32,6 @@ func (s *SubscriptionService) GetAll() []storage.Subscription {
 // Get 获取单个订阅
 func (s *SubscriptionService) Get(id string) *storage.Subscription {
 	return s.store.GetSubscription(id)
-}
-
-// Add 添加订阅
-func (s *SubscriptionService) Add(name, url string, useProxy bool) (*storage.Subscription, error) {
-	sub := storage.Subscription{
-		ID:        uuid.New().String(),
-		Name:      name,
-		URL:       url,
-		NodeCount: 0,
-		UpdatedAt: time.Now(),
-		Nodes:     []storage.Node{},
-		Enabled:   true,
-		UseProxy:  useProxy,
-	}
-
-	// 拉取并解析订阅
-	if err := s.refresh(&sub); err != nil {
-		return nil, fmt.Errorf("拉取订阅失败: %w", err)
-	}
-
-	// 保存订阅
-	if err := s.store.AddSubscription(sub); err != nil {
-		return nil, fmt.Errorf("保存订阅失败: %w", err)
-	}
-
-	return &sub, nil
 }
 
 // Update 更新订阅

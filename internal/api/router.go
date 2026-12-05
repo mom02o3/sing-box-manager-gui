@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -205,6 +206,12 @@ func (s *Server) setupRoutes() {
 		api.POST("/subscriptions/:id/refresh", s.refreshSubscription)
 		api.POST("/subscriptions/refresh-all", s.refreshAllSubscriptions)
 
+		api.GET("/subscription-exclusions", s.listSubscriptionExclusions)
+		api.POST("/subscription-exclusions/preview", s.previewSubscriptionExclusion)
+		api.POST("/subscription-exclusions", s.saveSubscriptionExclusion)
+		api.PUT("/subscription-exclusions/:id", s.saveSubscriptionExclusion)
+		api.DELETE("/subscription-exclusions/:id", s.deleteSubscriptionExclusion)
+
 		// 过滤器管理
 		api.GET("/filters", s.getFilters)
 		api.POST("/filters", s.addFilter)
@@ -333,56 +340,97 @@ func (s *Server) getSubscriptions(c *gin.Context) {
 
 func (s *Server) addSubscription(c *gin.Context) {
 	var req struct {
-		Name     string `json:"name" binding:"required"`
-		URL      string `json:"url" binding:"required"`
-		UseProxy bool   `json:"use_proxy"`
+		Name        string `json:"name" binding:"required"`
+		URL         string `json:"url" binding:"required"`
+		UseProxy    bool   `json:"use_proxy"`
+		ExclusionID string `json:"exclusion_id"`
 	}
-
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	sub, err := s.subService.Add(req.Name, req.URL, req.UseProxy)
-	if err != nil {
+	var before *storage.AppData
+	if req.ExclusionID != "" {
+		before = s.store.Snapshot()
+		if before.SubscriptionExclusion(req.ExclusionID) == nil {
+			c.JSON(400, gin.H{"error": "所选排除配置不存在"})
+			return
+		}
+	}
+	sub := storage.Subscription{
+		ID: uuid.NewString(), Name: req.Name, URL: req.URL, Enabled: true,
+		UseProxy: req.UseProxy, ExclusionID: req.ExclusionID,
+	}
+	if err := s.fetchSubscription(&sub); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	// 自动应用配置
+	if before != nil {
+		candidate := *before
+		candidate.Subscriptions = append(slices.Clone(before.Subscriptions), sub)
+		if err := s.validateSubscriptionExclusionChange(before, &candidate); err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		s.persistSubscriptionExclusionChange(c, before, &candidate, sub, true)
+		return
+	}
+	if err := s.store.AddSubscription(sub); err != nil {
+		c.JSON(500, gin.H{"error": "保存订阅失败：" + err.Error()})
+		return
+	}
 	if err := s.autoApplyConfig(); err != nil {
 		c.JSON(http.StatusOK, gin.H{"data": sub, "warning": "添加成功，但自动应用配置失败: " + err.Error()})
 		return
 	}
-
 	c.JSON(http.StatusOK, gin.H{"data": sub})
 }
 
 func (s *Server) updateSubscription(c *gin.Context) {
 	id := c.Param("id")
-
 	sub := s.subService.Get(id)
 	if sub == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "订阅不存在"})
 		return
 	}
+	oldExclusionID := sub.ExclusionID
 	if err := c.ShouldBindJSON(sub); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
 	sub.ID = id
+	if oldExclusionID != "" || sub.ExclusionID != "" {
+		before := s.store.Snapshot()
+		if sub.ExclusionID != "" && before.SubscriptionExclusion(sub.ExclusionID) == nil {
+			c.JSON(400, gin.H{"error": "所选排除配置不存在"})
+			return
+		}
+		candidate := *before
+		candidate.Subscriptions = slices.Clone(before.Subscriptions)
+		index := slices.IndexFunc(candidate.Subscriptions, func(current storage.Subscription) bool { return current.ID == id })
+		if index == -1 {
+			c.JSON(404, gin.H{"error": "订阅不存在"})
+			return
+		}
+		affectsConfig := candidate.Subscriptions[index].Enabled || sub.Enabled
+		candidate.Subscriptions[index] = *sub
+		if affectsConfig {
+			if err := s.validateSubscriptionExclusionChange(before, &candidate); err != nil {
+				c.JSON(400, gin.H{"error": err.Error()})
+				return
+			}
+		}
+		s.persistSubscriptionExclusionChange(c, before, &candidate, sub, affectsConfig)
+		return
+	}
 	if err := s.subService.Update(*sub); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	// 自动应用配置
 	if err := s.autoApplyConfig(); err != nil {
 		c.JSON(http.StatusOK, gin.H{"warning": "更新成功，但自动应用配置失败: " + err.Error()})
 		return
 	}
-
 	c.JSON(http.StatusOK, gin.H{"message": "更新成功"})
 }
 

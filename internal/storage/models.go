@@ -7,16 +7,23 @@ import (
 
 // Subscription 订阅
 type Subscription struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	URL       string     `json:"url"`
-	NodeCount int        `json:"node_count"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	ExpireAt  *time.Time `json:"expire_at,omitempty"`
-	Traffic   *Traffic   `json:"traffic,omitempty"`
-	Nodes     []Node     `json:"nodes"`
-	Enabled   bool       `json:"enabled"`
-	UseProxy  bool       `json:"use_proxy,omitempty"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	URL         string     `json:"url"`
+	NodeCount   int        `json:"node_count"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	ExpireAt    *time.Time `json:"expire_at,omitempty"`
+	Traffic     *Traffic   `json:"traffic,omitempty"`
+	Nodes       []Node     `json:"nodes"`
+	Enabled     bool       `json:"enabled"`
+	UseProxy    bool       `json:"use_proxy,omitempty"`
+	ExclusionID string     `json:"exclusion_id,omitempty"`
+}
+
+type SubscriptionExclusion struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Keywords []string `json:"keywords"`
 }
 
 // Traffic 流量信息
@@ -198,15 +205,16 @@ type ConfigPatch struct {
 
 // AppData 应用数据
 type AppData struct {
-	SchemaVersion  int             `json:"schema_version"`
-	Subscriptions  []Subscription  `json:"subscriptions"`
-	ManualNodes    []ManualNode    `json:"manual_nodes"`
-	Filters        []Filter        `json:"filters"`
-	Rules          []Rule          `json:"rules"`
-	CustomRuleSets []CustomRuleSet `json:"custom_rule_sets,omitempty"`
-	RuleGroups     []RuleGroup     `json:"rule_groups"`
-	Settings       *Settings       `json:"settings"`
-	ConfigPatch    *ConfigPatch    `json:"config_patch,omitempty"`
+	SubscriptionExclusions []SubscriptionExclusion `json:"subscription_exclusions,omitempty"`
+	SchemaVersion          int                     `json:"schema_version"`
+	Subscriptions          []Subscription          `json:"subscriptions"`
+	ManualNodes            []ManualNode            `json:"manual_nodes"`
+	Filters                []Filter                `json:"filters"`
+	Rules                  []Rule                  `json:"rules"`
+	CustomRuleSets         []CustomRuleSet         `json:"custom_rule_sets,omitempty"`
+	RuleGroups             []RuleGroup             `json:"rule_groups"`
+	Settings               *Settings               `json:"settings"`
+	ConfigPatch            *ConfigPatch            `json:"config_patch,omitempty"`
 }
 
 func (d *AppData) PatchState() ConfigPatch {

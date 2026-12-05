@@ -66,21 +66,7 @@ func buildPublishedConfig(b *builder.ConfigBuilder, data *storage.AppData) (stri
 
 func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.ConfigBuilder {
 	settings := data.Settings
-	var nodes []storage.Node
-	for _, sub := range data.Subscriptions {
-		if sub.Enabled {
-			for _, node := range sub.Nodes {
-				node.SubscriptionID = sub.ID
-				nodes = append(nodes, node)
-			}
-		}
-	}
-	for _, n := range data.ManualNodes {
-		if n.Enabled {
-			nodes = append(nodes, n.Node)
-		}
-	}
-	b := builder.NewConfigBuilder(settings, nodes, data.Filters, data.Rules, data.RuleGroups).
+	b := builder.NewConfigBuilder(settings, data.EnabledNodes(), data.Filters, data.Rules, data.RuleGroups).
 		WithPlatform(s.platform).WithCustomRuleSets(data.CustomRuleSets)
 	if version, err := s.processManager.Version(); err == nil {
 		b.WithSingBoxVersion(version)
