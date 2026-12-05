@@ -16,6 +16,7 @@ type Subscription struct {
 	Traffic   *Traffic   `json:"traffic,omitempty"`
 	Nodes     []Node     `json:"nodes"`
 	Enabled   bool       `json:"enabled"`
+	UseProxy  bool       `json:"use_proxy,omitempty"`
 }
 
 // Traffic 流量信息

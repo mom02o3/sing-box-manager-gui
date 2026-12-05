@@ -58,7 +58,7 @@ export const migrationApi = {
 // 订阅 API
 export const subscriptionApi = {
   getAll: () => api.get('/subscriptions'),
-  add: (name: string, url: string) => api.post('/subscriptions', { name, url }),
+  add: (name: string, url: string, useProxy: boolean) => api.post('/subscriptions', { name, url, use_proxy: useProxy }),
   update: (id: string, data: unknown) => api.put(`/subscriptions/${id}`, data),
   delete: (id: string) => api.delete(`/subscriptions/${id}`),
   refresh: (id: string) => api.post(`/subscriptions/${id}/refresh`),

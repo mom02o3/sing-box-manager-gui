@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,12 +23,18 @@ type SubscriptionInfo struct {
 const MaxSubscriptionBytes = 16 << 20
 
 // FetchSubscription 拉取订阅内容
-func FetchSubscription(url string) (string, *SubscriptionInfo, error) {
+func FetchSubscription(subscriptionURL string, proxyURL *url.URL) (string, *SubscriptionInfo, error) {
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 	}
+	if proxyURL != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = http.ProxyURL(proxyURL)
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
+	}
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", subscriptionURL, nil)
 	if err != nil {
 		return "", nil, fmt.Errorf("创建请求失败: %w", err)
 	}

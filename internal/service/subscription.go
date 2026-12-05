@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,13 +13,15 @@ import (
 
 // SubscriptionService 订阅服务
 type SubscriptionService struct {
-	store *storage.JSONStore
+	store    *storage.JSONStore
+	proxyURL func() (*url.URL, error)
 }
 
 // NewSubscriptionService 创建订阅服务
-func NewSubscriptionService(store *storage.JSONStore) *SubscriptionService {
+func NewSubscriptionService(store *storage.JSONStore, proxyURL func() (*url.URL, error)) *SubscriptionService {
 	return &SubscriptionService{
-		store: store,
+		store:    store,
+		proxyURL: proxyURL,
 	}
 }
 
@@ -33,7 +36,7 @@ func (s *SubscriptionService) Get(id string) *storage.Subscription {
 }
 
 // Add 添加订阅
-func (s *SubscriptionService) Add(name, url string) (*storage.Subscription, error) {
+func (s *SubscriptionService) Add(name, url string, useProxy bool) (*storage.Subscription, error) {
 	sub := storage.Subscription{
 		ID:        uuid.New().String(),
 		Name:      name,
@@ -42,6 +45,7 @@ func (s *SubscriptionService) Add(name, url string) (*storage.Subscription, erro
 		UpdatedAt: time.Now(),
 		Nodes:     []storage.Node{},
 		Enabled:   true,
+		UseProxy:  useProxy,
 	}
 
 	// 拉取并解析订阅
@@ -117,8 +121,15 @@ func (s *SubscriptionService) Fetch(sub *storage.Subscription) error {
 
 // refresh 内部刷新方法
 func (s *SubscriptionService) refresh(sub *storage.Subscription) error {
-	// 拉取订阅内容
-	content, info, err := utils.FetchSubscription(sub.URL)
+	var proxyURL *url.URL
+	if sub.UseProxy {
+		var err error
+		proxyURL, err = s.proxyURL()
+		if err != nil {
+			return err
+		}
+	}
+	content, info, err := utils.FetchSubscription(sub.URL, proxyURL)
 	if err != nil {
 		return fmt.Errorf("拉取订阅失败: %w", err)
 	}

@@ -109,6 +109,7 @@ export default function Subscriptions() {
   const { isOpen: isFilterOpen, onOpen: onFilterOpen, onClose: onFilterClose } = useDisclosure();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [useProxy, setUseProxy] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
 
@@ -151,6 +152,7 @@ export default function Subscriptions() {
     setEditingSubscription(null);
     setName('');
     setUrl('');
+    setUseProxy(false);
     onSubOpen();
   };
 
@@ -158,6 +160,7 @@ export default function Subscriptions() {
     setEditingSubscription(sub);
     setName(sub.name);
     setUrl(sub.url);
+    setUseProxy(sub.use_proxy ?? false);
     onSubOpen();
   };
 
@@ -167,9 +170,9 @@ export default function Subscriptions() {
     setIsSubmitting(true);
     try {
       if (editingSubscription) {
-        await updateSubscription(editingSubscription.id, name, url);
+        await updateSubscription(editingSubscription.id, name, url, useProxy);
       } else {
-        await addSubscription(name, url);
+        await addSubscription(name, url, useProxy);
       }
       setName('');
       setUrl('');
@@ -585,6 +588,20 @@ export default function Subscriptions() {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
+            <div className="space-y-1">
+              <Switch
+                size="sm"
+                isSelected={useProxy}
+                onValueChange={setUseProxy}
+                aria-describedby="subscription-proxy-help"
+                classNames={{ wrapper: "group-data-[selected=true]:bg-[#ff5722]" }}
+              >
+                通过 sing-box 代理拉取
+              </Switch>
+              <p id="subscription-proxy-help" className="text-xs text-default-500">
+                启用后需要 sing-box 正在运行，拉取请求按当前分流规则选择出站。
+              </p>
+            </div>
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={onSubClose}>
@@ -976,6 +993,7 @@ function SubscriptionCard({ subscription: sub, onRefresh, onEdit, onDelete, onTo
             </div>
             <p className="font-mono text-xs text-slate-600 dark:text-zinc-400 mt-1">
               UPDATED: {new Date(sub.updated_at).toLocaleString()}
+              {sub.use_proxy && <span className="ml-2">· 代理拉取</span>}
             </p>
           </div>
         </div>

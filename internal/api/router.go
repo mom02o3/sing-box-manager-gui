@@ -3,10 +3,12 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -87,8 +89,6 @@ type Server struct {
 func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, launchdManager *daemon.LaunchdManager, systemdManager *daemon.SystemdManager, sbmPath string, port int, version string) *Server {
 	gin.SetMode(gin.ReleaseMode)
 
-	subService := service.NewSubscriptionService(store)
-
 	// 创建内核管理器
 	kernelManager := kernel.NewManager(store.GetDataDir(), store.GetSettings)
 
@@ -96,12 +96,10 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		store:             store,
 		platform:          runtime.GOOS,
 		gateway:           gateway.NewClient(gateway.DefaultSocket),
-		subService:        subService,
 		processManager:    processManager,
 		launchdManager:    launchdManager,
 		systemdManager:    systemdManager,
 		kernelManager:     kernelManager,
-		scheduler:         service.NewScheduler(store, subService),
 		router:            gin.New(),
 		sbmPath:           sbmPath,
 		port:              port,
@@ -110,6 +108,8 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		dnsQueries:        dnsquery.New(filepath.Join(store.GetDataDir(), "dns-queries")),
 		dnsDomainCheck:    domaincheck.New(filepath.Join(store.GetDataDir(), "domain-lists", "anti-ad.txt")),
 	}
+	s.subService = service.NewSubscriptionService(store, s.subscriptionProxyURL)
+	s.scheduler = service.NewScheduler(store, s.subService)
 
 	s.auth, _ = newAuth(store.GetDataDir())
 	if tokens, err := newAgentTokenStore(store.GetDataDir()); err == nil {
@@ -125,7 +125,7 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	s.agentClients = newAgentClientCache(store.GetDataDir(), sbmPath, version, func() string { return store.GetSettings().GithubProxy })
 	s.updater = newSelfUpdater(version)
 	s.execSelf = syscall.Exec
-	s.fetchSubscription = subService.Fetch
+	s.fetchSubscription = s.subService.Fetch
 	s.bootID = readBootID
 	kernelManager.SetInstallHook(func(candidate string) error {
 		s.operationMu.Lock()
@@ -333,8 +333,9 @@ func (s *Server) getSubscriptions(c *gin.Context) {
 
 func (s *Server) addSubscription(c *gin.Context) {
 	var req struct {
-		Name string `json:"name" binding:"required"`
-		URL  string `json:"url" binding:"required"`
+		Name     string `json:"name" binding:"required"`
+		URL      string `json:"url" binding:"required"`
+		UseProxy bool   `json:"use_proxy"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -342,7 +343,7 @@ func (s *Server) addSubscription(c *gin.Context) {
 		return
 	}
 
-	sub, err := s.subService.Add(req.Name, req.URL)
+	sub, err := s.subService.Add(req.Name, req.URL, req.UseProxy)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -360,14 +361,18 @@ func (s *Server) addSubscription(c *gin.Context) {
 func (s *Server) updateSubscription(c *gin.Context) {
 	id := c.Param("id")
 
-	var sub storage.Subscription
-	if err := c.ShouldBindJSON(&sub); err != nil {
+	sub := s.subService.Get(id)
+	if sub == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "订阅不存在"})
+		return
+	}
+	if err := c.ShouldBindJSON(sub); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
 	sub.ID = id
-	if err := s.subService.Update(sub); err != nil {
+	if err := s.subService.Update(*sub); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -415,6 +420,40 @@ func (s *Server) refreshAllSubscriptions(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "刷新成功"})
+}
+
+func (s *Server) subscriptionProxyURL() (*url.URL, error) {
+	if !s.processManager.IsRunning() {
+		return nil, fmt.Errorf("请先启动 sing-box，再通过代理拉取订阅")
+	}
+	// 读取已应用的入站，确保修改 mixed 端口的草案不会影响拉取。
+	raw, exists, err := s.readAppliedConfig()
+	if err != nil {
+		return nil, fmt.Errorf("读取已应用配置失败: %w", err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("请先应用 sing-box 配置，再通过代理拉取订阅")
+	}
+	var config struct {
+		Inbounds []builder.Inbound `json:"inbounds"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, fmt.Errorf("解析已应用配置失败: %w", err)
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Tag != "mixed-in" || inbound.Type != "mixed" || inbound.ListenPort < 1 || inbound.ListenPort > 65535 {
+			continue
+		}
+		host := inbound.Listen
+		switch host {
+		case "", "0.0.0.0":
+			host = "127.0.0.1"
+		case "::":
+			host = "::1"
+		}
+		return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(inbound.ListenPort))}, nil
+	}
+	return nil, fmt.Errorf("已应用配置中缺少可用的 mixed-in 代理入站")
 }
 
 // ==================== 过滤器 API ====================
