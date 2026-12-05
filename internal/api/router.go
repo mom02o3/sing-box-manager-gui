@@ -58,6 +58,7 @@ type Server struct {
 	runtimeDelaySlots chan struct{}
 	runtimeWriteMu    sync.Mutex
 	observedClients   gatewayClientTracker
+	domainFailures    domainFailureTracker
 	dnsQueries        *dnsquery.Journal
 	dnsDomainCheck    *domaincheck.Checker
 	store             *storage.JSONStore
@@ -223,6 +224,8 @@ func (s *Server) setupRoutes() {
 		api.GET("/rules/domain-blocklist", s.getDomainBlocklist)
 		api.PUT("/rules/domain-blocklist", s.updateDomainBlocklist)
 		api.POST("/rules/domain-blocklist/domains", s.addBlockedDomain)
+		api.PUT("/rules/domain-policies/:id", s.editDomainPolicy)
+		api.POST("/rules/domain-policies/:id/domains", s.editDomainPolicy)
 		api.POST("/rules", s.addRule)
 		api.PUT("/rules/:id", s.updateRule)
 		api.DELETE("/rules/:id", s.deleteRule)
@@ -556,7 +559,7 @@ func (s *Server) deleteFilter(c *gin.Context) {
 // ==================== 规则 API ====================
 
 func (s *Server) getRules(c *gin.Context) {
-	rules := s.store.GetRules()
+	rules := withDefaultDomainPolicies(s.store.GetRules())
 	c.JSON(http.StatusOK, gin.H{"data": rules})
 }
 
@@ -590,6 +593,10 @@ func (s *Server) addRule(c *gin.Context) {
 
 func (s *Server) updateRule(c *gin.Context) {
 	id := c.Param("id")
+	if isDomainPolicy(id) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请通过域名策略编辑域名后缀"})
+		return
+	}
 
 	var rule storage.Rule
 	if err := c.ShouldBindJSON(&rule); err != nil {
@@ -618,6 +625,10 @@ func (s *Server) updateRule(c *gin.Context) {
 
 func (s *Server) deleteRule(c *gin.Context) {
 	id := c.Param("id")
+	if isDomainPolicy(id) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请在域名策略编辑窗口清空域名列表"})
+		return
+	}
 
 	if err := s.store.DeleteRule(id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -862,6 +873,20 @@ func (s *Server) autoApplyConfig() error {
 		return nil
 	}
 	return s.applyManagedConfig()
+}
+
+func (s *Server) autoApplyChange() (string, error) {
+	settings := s.store.GetSettings()
+	if !settings.AutoApply || settings.DeploymentRole == "gateway" && !settings.Gateway.Enabled {
+		return "saved", nil
+	}
+	if err := s.autoApplyConfig(); err != nil {
+		return "failed", err
+	}
+	if s.processManager.IsRunning() {
+		return "applied", nil
+	}
+	return "saved", nil
 }
 
 // ==================== 服务 API ====================

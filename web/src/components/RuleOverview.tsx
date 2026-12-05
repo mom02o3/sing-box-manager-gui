@@ -3,6 +3,7 @@ import { Button, Spinner, Switch, Tab, Tabs } from '@nextui-org/react';
 import { ArrowRight, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { errorMessage, ruleApi } from '../api';
+import { isDomainPolicy } from '../api/domainPolicies';
 import type { DevicePolicy, Rule, RuleGroup } from '../store';
 import { actionLabel, applicationStatus, customRuleMatch, describeMatch, outboundLabel } from '../utils/rulePresentation';
 import ImportedRuleEditor from './ImportedRuleEditor';
@@ -54,6 +55,7 @@ function savedRules(overview: Overview | null, props: Props): ReadableRule[] {
   }));
   const custom = [...props.rules].sort((a, b) => a.priority - b.priority).map((rule): ReadableRule => ({
     id: `custom-${rule.id}`, title: rule.name, ...describeMatch(customRuleMatch(rule, props.ruleSetNames)),
+    ...(isDomainPolicy(rule.id) && !rule.values.length ? { traffic: '尚未添加域名后缀' } : {}),
     origin: '自定义', enabled: rule.enabled, outcome: outboundLabel(effective(rule.outbound), props.outbounds), rule,
   }));
   const groups = props.groups.map((group): ReadableRule => ({
@@ -291,15 +293,17 @@ export default function RuleOverview(props: Props) {
                             >
                               <Pencil className="size-3" />
                             </Button>
-                            <Button
-                              isIconOnly
-                              size="sm"
-                              className="size-6 rounded-[2px] bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20"
-                              aria-label={`删除规则 ${row.title}`}
-                              onPress={() => props.onDelete(row.rule!)}
-                            >
-                              <Trash2 className="size-3" />
-                            </Button>
+                            {!isDomainPolicy(row.rule.id) && (
+                              <Button
+                                isIconOnly
+                                size="sm"
+                                className="size-6 rounded-[2px] bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20"
+                                aria-label={`删除规则 ${row.title}`}
+                                onPress={() => props.onDelete(row.rule!)}
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            )}
                             <Switch
                               size="sm"
                               aria-label={`启用规则 ${row.title}`}

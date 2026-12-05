@@ -13,6 +13,10 @@ export interface RuntimeConnection {
 export interface ConnectionSnapshot {
   instance: string; sampled_at: number; upload_total: number; download_total: number; connections: RuntimeConnection[];
 }
+export interface DomainFailureSnapshot {
+  sampled_at: number;
+  failures: { domain: string; failed_at: number; rule: string; outbound: string }[];
+}
 export interface CloseResult { closed: string[]; missing: string[]; failed: string[] }
 export class RuntimeCloseError extends Error {
   partial: CloseResult;
@@ -31,6 +35,7 @@ export const runtimeApi = {
   test: async (tags: string[], url: string, timeout: number, instance: string, signal?: AbortSignal): Promise<{ results: DelayResult[] }> =>
     (await api.post('/runtime/delay', { tags, url, timeout, instance }, { signal, timeout: 120000 })).data.data,
   connections: async (signal?: AbortSignal): Promise<ConnectionSnapshot> => (await api.get('/runtime/connections', { signal })).data.data,
+  domainFailures: async (signal?: AbortSignal): Promise<DomainFailureSnapshot> => (await api.get('/runtime/domain-failures', { signal })).data.data,
   close: async (ids: string[], instance: string): Promise<CloseResult> => {
     const result: CloseResult = { closed: [], missing: [], failed: [] };
     for (let offset = 0; offset < ids.length; offset += 2000) {

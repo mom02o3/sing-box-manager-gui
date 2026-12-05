@@ -220,7 +220,7 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 	application, warning := "saved", ""
 	if apply {
 		var applyErr error
-		application, applyErr = s.applyCustomRuleSetChange()
+		application, applyErr = s.autoApplyChange()
 		if applyErr != nil {
 			if set.Remote != nil {
 				data.CustomRuleSets[index] = old
@@ -253,20 +253,6 @@ func customRuleSetInUse(data *storage.AppData, tag string, patchReferences map[s
 		slices.ContainsFunc(data.Rules, func(rule storage.Rule) bool {
 			return rule.Enabled && rule.RuleType == storage.CustomRuleSetType && slices.Contains(rule.Values, tag)
 		})
-}
-
-func (s *Server) applyCustomRuleSetChange() (string, error) {
-	settings := s.store.GetSettings()
-	if !settings.AutoApply || settings.DeploymentRole == "gateway" && !settings.Gateway.Enabled {
-		return "saved", nil
-	}
-	if err := s.autoApplyConfig(); err != nil {
-		return "failed", err
-	}
-	if s.processManager.IsRunning() {
-		return "applied", nil
-	}
-	return "saved", nil
 }
 
 func (s *Server) deleteCustomRuleSet(c *gin.Context) {

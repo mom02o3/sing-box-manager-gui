@@ -23,8 +23,10 @@ import { parseList } from '../utils/lists';
 import { toast } from '../components/Toast';
 import RuleOverview from '../components/RuleOverview';
 import DomainBlocklistEditor from '../components/DomainBlocklistEditor';
+import DomainPolicyEditor from '../components/DomainPolicyEditor';
 import CustomRuleSetManager from '../components/CustomRuleSetManager';
 import { domainBlocklistID } from '../api/domainBlocklist';
+import { domainPolicyApi, domainPolicySaveMessage, isDomainPolicy, type DomainPolicyID } from '../api/domainPolicies';
 import { customRuleSetsApi, type CustomRuleSetSummary } from '../api/customRuleSets';
 import { createSTUNRule, isScopedSTUNRule, isSTUNOutboundAllowed, validateSTUNRule } from '../utils/rulePolicy';
 
@@ -97,6 +99,7 @@ export default function Rules() {
   const [requireSource, setRequireSource] = useState(false);
   const [sourceText, setSourceText] = useState('');
   const [blocklistOpen, setBlocklistOpen] = useState(false);
+  const [domainPolicyID, setDomainPolicyID] = useState<DomainPolicyID | null>(null);
   const [ruleSetManagerOpen, setRuleSetManagerOpen] = useState(false);
   const [nativeNodes, setNativeNodes] = useState<Node[]>([]);
   const [customRuleSets, setCustomRuleSets] = useState<CustomRuleSetSummary[] | null>(null);
@@ -283,6 +286,10 @@ export default function Rules() {
   };
 
   const handleEditRule = (rule: Rule) => {
+    if (isDomainPolicy(rule.id)) {
+      setDomainPolicyID(rule.id);
+      return;
+    }
     if (rule.id === domainBlocklistID && rule.rule_type === 'domain' && rule.outbound === 'REJECT' && ![rule.source_cidrs, rule.network, rule.protocol, rule.ports, rule.port_ranges, rule.process_names].some(values => values?.length)) {
       setBlocklistOpen(true); return;
     }
@@ -392,11 +399,25 @@ export default function Rules() {
   };
 
   const handleToggleCustomRule = async (rule: Rule) => {
+    if (isDomainPolicy(rule.id)) {
+      try {
+        const result = await domainPolicyApi.setEnabled(rule.id, !rule.enabled);
+        const message = domainPolicySaveMessage(result);
+        if (message) toast.success(message);
+        await fetchRules();
+      } catch (error) {
+        toast.error(errorMessage(error, '更新域名策略失败'));
+        return;
+      }
+      setOverviewRevision(value => value + 1);
+      return;
+    }
     await updateRule(rule.id, { ...rule, enabled: !rule.enabled });
     setOverviewRevision((value) => value + 1);
   };
 
   const selectedCustomRuleSet = customRuleSets?.find(set => set.tag === formData.values[0]);
+  const domainPolicy = rules.find(rule => rule.id === domainPolicyID);
   const missingMatchValue = formData.rule_type === 'rule_set'
     ? !selectedCustomRuleSet
     : formData.rule_type !== 'match' && !valuesText.trim();
@@ -449,6 +470,16 @@ export default function Rules() {
       )}
 
       <DomainBlocklistEditor isOpen={blocklistOpen} onClose={() => setBlocklistOpen(false)} onSaved={() => { void fetchRules(); setOverviewRevision(value => value + 1); }} />
+      {domainPolicy && domainPolicyID && <DomainPolicyEditor
+        key={domainPolicyID}
+        id={domainPolicyID}
+        name={domainPolicy.name}
+        values={domainPolicy.values}
+        autoApply={autoApply}
+        onClose={() => setDomainPolicyID(null)}
+        onReload={fetchRules}
+        onSaved={() => { void fetchRules(); setOverviewRevision(value => value + 1); }}
+      />}
       {ruleSetManagerOpen && (
         <CustomRuleSetManager
           sets={customRuleSets}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -326,6 +327,28 @@ func (s *JSONStore) UpdateRule(rule Rule) error {
 		}
 	}
 	return fmt.Errorf("规则不存在: %s", rule.ID)
+}
+
+// SaveDomainPolicies 在同一次写入中保存域名策略，空的启用列表使用默认值。
+func (s *JSONStore) SaveDomainPolicies(policies ...Rule) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, policy := range policies {
+		i := slices.IndexFunc(s.data.Rules, func(rule Rule) bool { return policy.ID == rule.ID })
+		useDefault := policy.Enabled && len(policy.Values) == 0
+		switch {
+		case useDefault && i >= 0:
+			s.data.Rules = slices.Delete(s.data.Rules, i, i+1)
+		case useDefault:
+			continue
+		case i >= 0:
+			s.data.Rules[i] = clone(policy)
+		default:
+			s.data.Rules = append(s.data.Rules, clone(policy))
+		}
+	}
+	return s.saveInternal()
 }
 
 // DeleteRule 删除规则

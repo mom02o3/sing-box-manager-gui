@@ -286,6 +286,9 @@ func applyOp(data *storage.AppData, op *agentOp, env opEnv) error {
 	s := data.Settings
 	switch op.Resource {
 	case "rule":
+		if isDomainPolicy(op.ID) {
+			return fmt.Errorf("请在分流规则页面编辑自定义域名策略")
+		}
 		if op.ID == domainBlocklistID {
 			return fmt.Errorf("自定义拦截集合请使用 blocklist 资源")
 		}

@@ -175,7 +175,7 @@ func (s *Server) saveRemoteRuleSetDownloads(data *storage.AppData, downloads []r
 	}
 	if len(previousActive) > 0 {
 		var applyErr error
-		application, applyErr = s.applyCustomRuleSetChange()
+		application, applyErr = s.autoApplyChange()
 		if applyErr != nil {
 			warning = "自动应用失败，已保留上次成功的规则集内容：" + applyErr.Error()
 			for _, old := range previousActive {

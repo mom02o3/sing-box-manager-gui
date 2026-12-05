@@ -40,22 +40,8 @@ func normalizeBlockedDomains(values []string) ([]string, error) {
 	result := []string{}
 	seen := map[string]bool{}
 	for _, value := range values {
-		domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
-		valid := len(domain) <= 253 && strings.Contains(domain, ".")
-		if _, err := netip.ParseAddr(domain); err == nil {
-			valid = false
-		}
-		for _, label := range strings.Split(domain, ".") {
-			if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
-				valid = false
-			}
-			for _, char := range label {
-				if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
-					valid = false
-				}
-			}
-		}
-		if !valid {
+		domain := normalizeDomainName(value)
+		if !strings.Contains(domain, ".") {
 			return nil, fmt.Errorf("请输入完整域名，不含网址、端口或通配符：%s", value)
 		}
 		if !seen[domain] {
@@ -64,6 +50,27 @@ func normalizeBlockedDomains(values []string) ([]string, error) {
 		}
 	}
 	return result, nil
+}
+
+func normalizeDomainName(value string) string {
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if len(domain) > 253 {
+		return ""
+	}
+	if _, err := netip.ParseAddr(domain); err == nil {
+		return ""
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return ""
+		}
+		for _, char := range label {
+			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
+				return ""
+			}
+		}
+	}
+	return domain
 }
 
 func (s *Server) domainBlocklistData() gin.H {
