@@ -30,6 +30,11 @@ import ConfirmModal from '../components/ConfirmModal';
 import FilterMembers from '../components/FilterMembers';
 import { filterCandidates, matchesFilter } from '../utils/filterMembers';
 
+type FilterForm = Omit<Filter, 'id'> & {
+  includeText?: string;
+  excludeText?: string;
+};
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -139,7 +144,13 @@ export default function Subscriptions() {
     all_nodes: true,
     enabled: true,
   };
-  const [filterForm, setFilterForm] = useState<Omit<Filter, 'id'>>(defaultFilterForm);
+  const [filterForm, setFilterForm] = useState<FilterForm>(defaultFilterForm);
+  const { includeText, excludeText, ...filterFields } = filterForm;
+  const filterConfig = {
+    ...filterFields,
+    include: includeText?.split('|').filter(Boolean) ?? filterFields.include,
+    exclude: excludeText?.split('|').filter(Boolean) ?? filterFields.exclude,
+  };
 
   useEffect(() => {
     fetchSubscriptions();
@@ -299,7 +310,7 @@ export default function Subscriptions() {
   const handleSaveFilter = async () => {
     if (!filterForm.name) return;
     if (!filterForm.all_nodes && !filterForm.subscriptions.length) { toast.error('请选择来源订阅，或开启全部节点来源'); return; }
-    if (filterForm.enabled && !filterCandidates(subscriptions, manualNodes, filterForm).some(({ node }) => matchesFilter(node, filterForm))) {
+    if (filterConfig.enabled && !filterCandidates(subscriptions, manualNodes, filterConfig).some(({ node }) => matchesFilter(node, filterConfig))) {
       toast.error('请选择至少一个可用节点，或先停用此过滤器');
       return;
     }
@@ -307,9 +318,9 @@ export default function Subscriptions() {
     setIsSubmitting(true);
     try {
       if (editingFilter) {
-        await updateFilter(editingFilter.id, filterForm);
+        await updateFilter(editingFilter.id, filterConfig);
       } else {
-        await addFilter(filterForm);
+        await addFilter(filterConfig);
       }
       onFilterClose();
     } catch (error) {
@@ -786,7 +797,12 @@ export default function Subscriptions() {
               {!filterForm.all_nodes && <AppSelect label="节点来源订阅" selectionMode="multiple" selectedKeys={filterForm.subscriptions} onSelectionChange={keys => setFilterForm({ ...filterForm, subscriptions: Array.from(keys) as string[] })}>
                 {subscriptions.map(sub => <SelectItem key={sub.id} textValue={sub.name}>{sub.name}{sub.enabled ? '' : '（已停用）'}</SelectItem>)}
               </AppSelect>}
-              <FilterMembers form={filterForm} onChange={setFilterForm} subscriptions={subscriptions} manualNodes={manualNodes} />
+              <FilterMembers
+                form={filterConfig}
+                onNodeTagsChange={node_tags => setFilterForm(current => ({ ...current, node_tags }))}
+                subscriptions={subscriptions}
+                manualNodes={manualNodes}
+              />
               {filterForm.node_tags == null && <>
               {/* 包含国家 */}
               <AppSelect
@@ -830,22 +846,16 @@ export default function Subscriptions() {
               <Input
                 label="包含关键字"
                 placeholder="用 | 分隔，如：高速|IPLC|专线"
-                value={filterForm.include.join('|')}
-                onChange={(e) => setFilterForm({
-                  ...filterForm,
-                  include: e.target.value ? e.target.value.split('|').filter(Boolean) : []
-                })}
+                value={includeText ?? filterFields.include.join('|')}
+                onValueChange={includeText => setFilterForm(current => ({ ...current, includeText }))}
               />
 
               {/* 排除关键字 */}
               <Input
                 label="排除关键字"
                 placeholder="用 | 分隔，如：过期|维护|低速"
-                value={filterForm.exclude.join('|')}
-                onChange={(e) => setFilterForm({
-                  ...filterForm,
-                  exclude: e.target.value ? e.target.value.split('|').filter(Boolean) : []
-                })}
+                value={excludeText ?? filterFields.exclude.join('|')}
+                onValueChange={excludeText => setFilterForm(current => ({ ...current, excludeText }))}
               />
 
               </>}
