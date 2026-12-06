@@ -14,9 +14,10 @@ export interface ConnectionSnapshot {
   instance: string; sampled_at: number; upload_total: number; download_total: number; connections: RuntimeConnection[];
   domain_bases?: Record<string, string>;
 }
-export interface DomainFailureSnapshot {
+export interface DomainLogSnapshot {
   sampled_at: number;
   failures: { domain: string; failed_at: number; rule: string; outbound: string }[];
+  observations: { domain: string; at: number; rule: string; outbound: string; dns?: boolean }[];
   domain_bases: Record<string, string>;
 }
 export interface CloseResult { closed: string[]; missing: string[]; failed: string[] }
@@ -39,7 +40,7 @@ export const runtimeApi = {
   connections: async (signal?: AbortSignal): Promise<ConnectionSnapshot> => (await api.get('/runtime/connections', { signal })).data.data,
   domainConnections: async (signal?: AbortSignal): Promise<ConnectionSnapshot> =>
     (await api.get('/runtime/connections', { signal, params: { domain_bases: true } })).data.data,
-  domainFailures: async (signal?: AbortSignal): Promise<DomainFailureSnapshot> => (await api.get('/runtime/domain-failures', { signal })).data.data,
+  domainLog: async (signal?: AbortSignal): Promise<DomainLogSnapshot> => (await api.get('/runtime/domain-log', { signal })).data.data,
   close: async (ids: string[], instance: string): Promise<CloseResult> => {
     const result: CloseResult = { closed: [], missing: [], failed: [] };
     for (let offset = 0; offset < ids.length; offset += 2000) {

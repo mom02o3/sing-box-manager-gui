@@ -58,7 +58,7 @@ type Server struct {
 	runtimeDelaySlots chan struct{}
 	runtimeWriteMu    sync.Mutex
 	observedClients   gatewayClientTracker
-	domainFailures    domainFailureTracker
+	domainLog         domainLogTracker
 	dnsQueries        *dnsquery.Journal
 	dnsDomainCheck    *domaincheck.Checker
 	store             *storage.JSONStore

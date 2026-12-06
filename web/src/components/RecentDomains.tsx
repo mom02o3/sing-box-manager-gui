@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { errorMessage } from '../api';
 import { domainPolicies, domainPolicyApi, domainPolicySaveMessage, type DomainPolicyID } from '../api/domainPolicies';
-import { runtimeApi, type ConnectionSnapshot, type DomainFailureSnapshot } from '../api/runtime';
+import { runtimeApi, type ConnectionSnapshot, type DomainLogSnapshot } from '../api/runtime';
 import { useStore } from '../store';
 import useRuntimePolling from './runtime/useRuntimePolling';
 import { toast } from './Toast';
 
-const retentionMs = 5 * 60 * 1000;
+const retentionMinutes = 30;
+const retentionMs = retentionMinutes * 60 * 1000;
 const maxDomains = 300;
+const logInterval = 1000;
 const domainPattern = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
 const buttonClass = 'inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[3px] border border-white/10 bg-[#12141d] px-2.5 text-xs text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40';
 const connectionResults = {
@@ -27,17 +29,18 @@ interface RecentDomain {
   rule: string;
   outbound: string;
   result: ConnectionResult;
+  dns?: boolean;
   connection?: { id: string; instance: string };
 }
 
 interface DomainHistory {
   connections: ConnectionSnapshot | null;
-  failures: DomainFailureSnapshot | null;
+  log: DomainLogSnapshot | null;
   domains: RecentDomain[];
 }
 
 function supersedes(at: number, result: ConnectionResult, existing?: RecentDomain): boolean {
-  if (!existing) return true;
+  if (!existing || existing.dns) return true;
   // 失败日志时间精确到秒。同一秒内，以明确的日志结果优先于无下行流量的快照。
   if (Math.floor(at / 1000) === Math.floor(existing.at / 1000)) {
     if (result === 'failed' && existing.result === 'unknown') return true;
@@ -46,8 +49,8 @@ function supersedes(at: number, result: ConnectionResult, existing?: RecentDomai
   return at > existing.at || at === existing.at && (result === 'success' || existing.result !== 'success');
 }
 
-function collectRecentDomains(history: DomainHistory, connections: ConnectionSnapshot | null, failures: DomainFailureSnapshot | null): RecentDomain[] {
-  const cutoff = Math.max(connections?.sampled_at ?? 0, failures?.sampled_at ?? 0) - retentionMs;
+function collectRecentDomains(history: DomainHistory, connections: ConnectionSnapshot | null, log: DomainLogSnapshot | null): RecentDomain[] {
+  const cutoff = Math.max(connections?.sampled_at ?? 0, log?.sampled_at ?? 0) - retentionMs;
   const entries = new Map(history.domains
     .filter(entry => entry.observedAt >= cutoff)
     .map(entry => [entry.domain, entry]));
@@ -83,13 +86,32 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
       });
     }
   }
-  for (const failure of failures?.failures ?? []) {
+  for (const observation of log?.observations ?? []) {
+    const { domain, at, rule, outbound, dns } = observation;
+    const existing = entries.get(domain);
+    if (at < cutoff || (dns && existing && (!existing.dns || existing.at > at))) continue;
+    if (!supersedes(at, 'unknown', existing)) continue;
+    // 日志时间只有秒精度，保留同一秒内包含内核命中规则或下行数据的连接快照。
+    if (existing?.connection && Math.floor(at / 1000) === Math.floor(existing.at / 1000)) continue;
+    entries.set(domain, {
+      domain,
+      baseDomain: log?.domain_bases?.[domain] ?? domain,
+      selectedSuffix: existing?.selectedSuffix,
+      at,
+      observedAt: at,
+      rule,
+      outbound,
+      result: 'unknown',
+      dns,
+    });
+  }
+  for (const failure of log?.failures ?? []) {
     const { domain, failed_at: at, rule, outbound } = failure;
     const existing = entries.get(domain);
     if (at < cutoff || !supersedes(at, 'failed', existing)) continue;
     entries.set(domain, {
       domain,
-      baseDomain: failures?.domain_bases?.[domain] ?? domain,
+      baseDomain: log?.domain_bases?.[domain] ?? domain,
       selectedSuffix: existing?.selectedSuffix,
       at,
       observedAt: at,
@@ -98,7 +120,11 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
       result: 'failed',
     });
   }
-  return [...entries.values()].sort((a, b) => b.at - a.at || a.domain.localeCompare(b.domain)).slice(0, maxDomains);
+  const recent = [...entries.values()].sort((a, b) => b.at - a.at || a.domain.localeCompare(b.domain));
+  if (recent.length <= maxDomains) return recent;
+  const connected = recent.filter(entry => !entry.dns);
+  let remainingDNS = Math.max(0, maxDomains - connected.length);
+  return recent.filter(entry => !entry.dns || remainingDNS-- > 0).slice(0, maxDomains);
 }
 
 function suffixOptions(domain: string, baseDomain: string): string[] {
@@ -142,19 +168,19 @@ function DomainRuleActions({ entry, saved, saving, onSelect, onAdd }: {
 
 export default function RecentDomains({ active, interval }: { active: boolean; interval: number }) {
   const runtime = useRuntimePolling(runtimeApi.domainConnections, interval, !active);
-  const failures = useRuntimePolling(runtimeApi.domainFailures, interval, !active);
+  const log = useRuntimePolling(runtimeApi.domainLog, logInterval, !active);
   const fetchRules = useStore(state => state.fetchRules);
   const rules = useStore(state => state.rules);
-  const [history, setHistory] = useState<DomainHistory>({ connections: null, failures: null, domains: [] });
+  const [history, setHistory] = useState<DomainHistory>({ connections: null, log: null, domains: [] });
   const [search, setSearch] = useState('');
   const [resultFilter, setResultFilter] = useState<ConnectionResult | 'all'>('all');
   const [saving, setSaving] = useState(false);
 
-  if (history.connections !== runtime.data || history.failures !== failures.data) {
+  if (history.connections !== runtime.data || history.log !== log.data) {
     setHistory({
       connections: runtime.data,
-      failures: failures.data,
-      domains: collectRecentDomains(history, runtime.data, failures.data),
+      log: log.data,
+      domains: collectRecentDomains(history, runtime.data, log.data),
     });
   }
 
@@ -169,7 +195,7 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
     (resultFilter === 'all' || result === resultFilter) &&
     [domain, rule, outbound].some(value => value.toLowerCase().includes(term)));
   const filtering = Boolean(term) || resultFilter !== 'all';
-  const loading = runtime.loading || failures.loading;
+  const loading = runtime.loading || log.loading;
 
   const selectSuffix = (domain: string, suffix: string) => {
     setHistory(previous => ({
@@ -205,10 +231,10 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
           <option value="all">全部状态</option>
           {Object.entries(connectionResults).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <button type="button" className={buttonClass} onClick={() => void Promise.all([runtime.refresh(), failures.refresh(), fetchRules()])}><RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />刷新</button>
+        <button type="button" className={buttonClass} onClick={() => void Promise.all([runtime.refresh(), log.refresh(), fetchRules()])}><RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />刷新</button>
       </div>
       {runtime.error && <p role="status" className="shrink-0 border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-amber-300">{runtime.error}</p>}
-      {failures.error && <p role="status" className="shrink-0 border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-amber-300">{failures.error}</p>}
+      {log.error && <p role="status" className="shrink-0 border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-amber-300">{log.error}</p>}
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full min-w-[43rem] text-left">
           <thead className="sticky top-0 bg-[#0e1017] text-zinc-400">
@@ -224,8 +250,10 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
             {visible.map(entry => <tr key={entry.domain} className="text-zinc-300 hover:bg-white/[0.03]">
               <td className="break-all px-3 py-2.5 font-mono">{entry.domain}</td>
               <td className="px-3 py-2.5">
-                <div className="break-all">{entry.outbound || '出站未知'}</div>
-                <div className="break-all pt-0.5 text-[11px] text-zinc-400">{entry.rule === 'final' ? '默认出站' : entry.rule || '规则未知'}</div>
+                {entry.dns ? <span className="text-zinc-400">仅 DNS 查询</span> : <>
+                  <div className="break-all">{entry.outbound || '出站未知'}</div>
+                  <div className="break-all pt-0.5 text-[11px] text-zinc-400">{entry.rule === 'final' ? '默认出站' : entry.rule || '规则未知'}</div>
+                </>}
               </td>
               <td className={`whitespace-nowrap px-3 py-2.5 font-medium ${connectionResults[entry.result].color}`}>{connectionResults[entry.result].label}</td>
               <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-zinc-400">{new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}</td>
@@ -235,10 +263,10 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
             </tr>)}
           </tbody>
         </table>
-        {!visible.length && <p className="p-8 text-center text-zinc-400">{filtering ? '没有符合条件的域名' : !runtime.data && !failures.data && loading ? '正在读取连接…' : '暂无观察到的域名连接'}</p>}
+        {!visible.length && <p className="p-8 text-center text-zinc-400">{filtering ? '没有符合条件的域名' : !runtime.data && !log.data && loading ? '正在读取连接…' : '暂无观察到的域名'}</p>}
       </div>
       <div className="shrink-0 space-y-0.5 border-t border-white/[0.08] px-3 py-2 text-[11px] leading-relaxed text-zinc-400">
-        <p>显示 {visible.length} / {history.domains.length} 个域名 · 每 {interval / 1000} 秒更新，保留最近 5 分钟观察到的域名，最多 300 个</p>
+        <p>显示 {visible.length} / {history.domains.length} 个域名 · 每秒读取内核日志，每 {interval / 1000} 秒采样活动连接 · 保留最近 {retentionMinutes} 分钟，最多 {maxDomains} 个</p>
         <p>成功表示内核已收到下行数据，失败来自内核的建连错误或拒绝日志，其余显示为未确认。</p>
       </div>
     </div>

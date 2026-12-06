@@ -122,6 +122,14 @@ var logLine = regexp.MustCompile(`^([+-]\d{4} \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2
 var inbound = regexp.MustCompile(`^inbound/[^\[]+\[([^\]]+)\]: inbound (?:packet )?connection from (\S+)$`)
 var question = regexp.MustCompile(`^dns: (?:exchange|rejected resolver discovery query) (\S+) IN ([A-Z0-9]+)$`)
 
+// LoggedQuestion reads the queried name and type from a sing-box DNS request message.
+func LoggedQuestion(message string) (domain, kind string) {
+	if match := question.FindStringSubmatch(message); match != nil {
+		return match[1], match[2]
+	}
+	return "", ""
+}
+
 func (j *Journal) parse(lines []string, enabled bool, now time.Time) frame {
 	f := frame{Sources: make(map[string]client), Gaps: j.stats.Gaps}
 	for _, line := range lines {
@@ -161,8 +169,8 @@ func (j *Journal) parse(lines []string, enabled bool, now time.Time) frame {
 			f.Sources[p[2]] = v
 			continue
 		}
-		m := question.FindStringSubmatch(p[3])
-		if len(m) != 3 {
+		domain, kind := LoggedQuestion(p[3])
+		if domain == "" {
 			continue
 		}
 		v, ok := j.clients[p[2]]
@@ -175,11 +183,11 @@ func (j *Journal) parse(lines []string, enabled bool, now time.Time) frame {
 		if !enabled || now.Sub(at) > RetentionDays*24*time.Hour {
 			continue
 		}
-		domain := strings.ToLower(strings.TrimSuffix(m[1], "."))
+		domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 		if domain == "" || len(domain) > 253 {
 			continue
 		}
-		f.Records = append(f.Records, Record{At: at.UnixMilli(), Source: v.Address, Domain: domain, Type: m[2]})
+		f.Records = append(f.Records, Record{At: at.UnixMilli(), Source: v.Address, Domain: domain, Type: kind})
 	}
 	// UDP 会话每次查询都更新 Seen，长期活跃会话不会因最初建连时间而失去来源。
 	for id, v := range j.clients {

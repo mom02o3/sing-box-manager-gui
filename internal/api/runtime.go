@@ -41,7 +41,8 @@ type closeResult struct {
 func (s *Server) setupRuntimeRoutes(api *gin.RouterGroup) {
 	api.GET("/runtime/proxies", s.runtimeProxies)
 	api.GET("/runtime/connections", s.runtimeConnections)
-	api.GET("/runtime/domain-failures", s.runtimeDomainFailures)
+	api.GET("/runtime/domain-log", s.runtimeDomainLog)
+	api.GET("/runtime/domain-failures", s.runtimeDomainLog)
 	api.POST("/runtime/select", s.runtimeSelect)
 	api.POST("/runtime/delay", s.runtimeDelay)
 	api.POST("/runtime/connections/close", s.runtimeClose)
