@@ -44,7 +44,7 @@ const ToastItem = ({ toast, onClose }: { toast: Toast; onClose: () => void }) =>
       <button
         onClick={onClose}
         aria-label="关闭提示"
-        className="p-1 hover:bg-zinc-100 dark:hover:bg-white/[0.1] rounded-[2px] transition-colors cursor-pointer text-zinc-400 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-white shrink-0"
+        className="pointer-events-auto p-1 hover:bg-zinc-100 dark:hover:bg-white/[0.1] rounded-[2px] transition-colors cursor-pointer text-zinc-400 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-white shrink-0"
       >
         <X className="size-3" />
       </button>
@@ -59,7 +59,7 @@ export const ToastContainer = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-5 right-5 z-[9999] flex flex-col gap-2 max-w-md w-full pointer-events-auto">
+    <div className="pointer-events-none fixed inset-x-3 bottom-5 z-[9999] ml-auto flex max-w-md flex-col gap-2 sm:inset-x-5">
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onClose={() => removeToast(t.id)} />
       ))}

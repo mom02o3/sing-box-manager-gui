@@ -36,6 +36,7 @@ export default function Gateway() {
   const [checked, setChecked] = useState(false);
   const [revision, setRevision] = useState(0);
   const fetchSettings = useStore((state) => state.fetchSettings);
+  const fetchServiceStatus = useStore((state) => state.fetchServiceStatus);
 
   const refreshStatus = useCallback(async () => {
     const response = await gatewayApi.status();
@@ -71,8 +72,13 @@ export default function Gateway() {
       setStatus(statusResponse.data.data);
       setSaved(true);
     }).catch((cause) => { if (active) setError(errorMessage(cause, '无法加载部署设置')); });
-    return () => { active = false; };
-  }, []);
+    const unsubscribe = useStore.subscribe((state, previous) => {
+      if (previous.serviceAction === 'stop' && state.serviceAction === null) {
+        void refreshStatus().catch((cause) => { if (active) setError(errorMessage(cause, '无法更新网关状态')); });
+      }
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [refreshStatus]);
 
   const edit = (changes: Partial<Settings>) => {
     setDraft((previous) => previous ? { ...previous, ...changes } : previous);
@@ -101,7 +107,7 @@ export default function Gateway() {
         setResult({ title: name === 'apply' ? '应用结果' : '恢复结果', data: response.data.data });
         const settingsResponse = await settingsApi.get();
         setDraft(settingsResponse.data.data); setRevision((value) => value + 1); setSaved(true); setChecked(false);
-        await fetchSettings();
+        await Promise.all([fetchSettings(), fetchServiceStatus()]);
         toast.success(name === 'apply' ? '接入配置已应用，请按验证清单检查实际路径' : '已恢复项目管理的接管资源');
       }
       await refreshStatus();

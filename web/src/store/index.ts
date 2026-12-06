@@ -160,6 +160,8 @@ export interface ServiceStatus {
   sbm_version: string;
 }
 
+export type ServiceAction = 'start' | 'stop' | 'restart';
+
 export interface ProcessStats {
   pid: number;
   cpu_percent: number;
@@ -181,6 +183,7 @@ interface AppState {
   ruleGroups: RuleGroup[];
   settings: Settings | null;
   serviceStatus: ServiceStatus | null;
+  serviceAction: ServiceAction | null;
   systemInfo: SystemInfo | null;
 
   // 加载状态
@@ -194,7 +197,8 @@ interface AppState {
   fetchRules: () => Promise<void>;
   fetchRuleGroups: () => Promise<void>;
   fetchSettings: () => Promise<void>;
-  fetchServiceStatus: () => Promise<void>;
+  fetchServiceStatus: (silent?: boolean) => Promise<void>;
+  runServiceAction: (action: ServiceAction) => Promise<boolean>;
   fetchSystemInfo: () => Promise<void>;
 
   addSubscription: (name: string, url: string, useProxy: boolean, exclusionID: string) => Promise<void>;
@@ -226,6 +230,8 @@ interface AppState {
   toggleFilter: (id: string, enabled: boolean) => Promise<void>;
 }
 
+let serviceStatusRequest = 0;
+
 export const useStore = create<AppState>((set, get) => ({
   subscriptions: [],
   manualNodes: [],
@@ -235,6 +241,7 @@ export const useStore = create<AppState>((set, get) => ({
   ruleGroups: [],
   settings: null,
   serviceStatus: null,
+  serviceAction: null,
   systemInfo: null,
   loading: false,
 
@@ -301,12 +308,35 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  fetchServiceStatus: async () => {
+  fetchServiceStatus: async (silent = false) => {
+    const request = ++serviceStatusRequest;
     try {
       const res = await serviceApi.status();
-      set({ serviceStatus: res.data.data });
+      if (request === serviceStatusRequest) {
+        set({ serviceStatus: res.data.data });
+      }
     } catch (error) {
-      toast.error(errorMessage(error, '请求失败，请检查管理服务'));
+      if (!silent && request === serviceStatusRequest) {
+        toast.error(errorMessage(error, '请求失败，请检查管理服务'));
+      }
+    }
+  },
+
+  runServiceAction: async (action) => {
+    const { serviceAction, fetchServiceStatus, fetchSettings } = get();
+    if (serviceAction) return false;
+
+    set({ serviceAction: action });
+    try {
+      await serviceApi[action]();
+      return true;
+    } finally {
+      if (action === 'stop') {
+        await Promise.all([fetchServiceStatus(), fetchSettings()]);
+      } else {
+        await fetchServiceStatus();
+      }
+      set({ serviceAction: null });
     }
   },
 

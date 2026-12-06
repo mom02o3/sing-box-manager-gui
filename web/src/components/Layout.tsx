@@ -16,9 +16,14 @@ import {
   Cpu,
   Search,
   Bot,
+  LoaderCircle,
+  Play,
+  Square,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { authApi, errorMessage } from '../api';
+import useServiceControls from '../hooks/useServiceControls';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 import { toast } from './Toast';
 import ThemeToggle from './ThemeToggle';
 import AgentBanner from './AgentBanner';
@@ -48,17 +53,24 @@ export default function Layout({ children }: LayoutProps) {
   const location = useLocation();
   const { settings, fetchSettings, serviceStatus, fetchServiceStatus } = useStore();
   const update = useUpdateStore((state) => state.status);
+  const { serviceAction, needsDNSBypassEnable, controlService } = useServiceControls();
 
   useEffect(() => {
     if (!settings) {
       fetchSettings();
     }
-    if (!serviceStatus) {
-      fetchServiceStatus();
-    }
-  }, [settings, serviceStatus, fetchSettings, fetchServiceStatus]);
+  }, [settings, fetchSettings]);
+
+  useEffect(() => {
+    fetchServiceStatus();
+  }, [fetchServiceStatus]);
+
+  useVisibleInterval(() => fetchServiceStatus(true), 5000, serviceAction === null);
 
   const isRunning = serviceStatus?.running ?? false;
+  const coreAction = isRunning ? 'stop' : 'start';
+  const coreActionLabel = isRunning ? '停止核心' : '启动核心';
+  const CoreActionIcon = serviceAction ? LoaderCircle : isRunning ? Square : Play;
 
   return (
     <div className="flex min-h-screen bg-[#f6f7fb] dark:bg-[#070709] text-zinc-900 dark:text-[#ededed] transition-colors duration-150">
@@ -184,7 +196,7 @@ export default function Layout({ children }: LayoutProps) {
       {/* 主界面区域 */}
       <div className="min-w-0 flex-1 md:ml-64 flex flex-col min-h-screen">
         {/* 顶部极客状态条 */}
-        <header className="h-12 border-b border-zinc-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#070709]/80 backdrop-blur-md px-3 md:px-6 flex items-center justify-between sticky top-0 z-10 select-none transition-colors duration-150">
+        <header className="min-h-12 border-b border-zinc-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#070709]/80 backdrop-blur-md px-3 py-1.5 md:px-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sticky top-0 z-10 select-none transition-colors duration-150">
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 dark:text-zinc-400">
             <button aria-label={navigationOpen ? '关闭导航菜单' : '打开导航菜单'} aria-expanded={navigationOpen} className="p-1.5 md:hidden" onClick={() => setNavigationOpen(!navigationOpen)}>{navigationOpen ? <X className="size-4" /> : <Menu className="size-4" />}</button>
             <span className="text-zinc-400 dark:text-zinc-600">SBM</span>
@@ -192,7 +204,7 @@ export default function Layout({ children }: LayoutProps) {
             <span className="text-[#ff5722] font-semibold">{location.pathname === '/' ? 'dashboard' : location.pathname.slice(1)}</span>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4 text-xs font-mono">
+          <div className="contents text-xs font-mono sm:ml-auto sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:gap-4">
             {/* 部署角色标签 */}
             <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-[2px] border border-zinc-200 dark:border-white/[0.06] bg-zinc-100/80 dark:bg-[#0d0e14] text-zinc-500 dark:text-zinc-400">
               <span className="size-1.5 rounded-full bg-[#ff5722]"></span>
@@ -202,15 +214,38 @@ export default function Layout({ children }: LayoutProps) {
             </div>
 
             {/* 内核状态胶囊 */}
-            <Link
-              to="/"
-              className="flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.08] bg-zinc-100/80 dark:bg-black/30 hover:border-[#ff5722]/50 text-zinc-700 dark:text-zinc-400 transition-colors"
-            >
-              <Cpu className="size-3 text-zinc-400 dark:text-zinc-500" />
-              <span>
-                CORE: <b className={isRunning ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>{isRunning ? (serviceStatus?.version ? 'SING-BOX OK' : 'ONLINE') : 'OFFLINE'}</b>
-              </span>
-            </Link>
+            <div className="order-last basis-full sm:order-none sm:basis-auto">
+              <div
+                className="inline-flex items-stretch whitespace-nowrap divide-x divide-zinc-200 dark:divide-white/[0.08] rounded-[2px] border border-zinc-200 dark:border-white/[0.08] bg-zinc-100/80 dark:bg-black/30"
+                role="group"
+                aria-label="核心服务"
+                aria-busy={serviceAction !== null}
+              >
+                <Link
+                  to="/"
+                  className="flex items-center gap-1.5 px-2 text-[11px] text-zinc-700 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-white/[0.06] transition-colors"
+                >
+                  <Cpu className="size-3 text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
+                  <span aria-live="polite">
+                    CORE: <b className={isRunning ? 'text-emerald-600 dark:text-emerald-400' : serviceStatus ? 'text-rose-600 dark:text-rose-400' : undefined}>{isRunning ? (serviceStatus?.version ? 'SING-BOX OK' : 'ONLINE') : serviceStatus ? 'OFFLINE' : 'CHECKING'}</b>
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  title={!isRunning && needsDNSBypassEnable ? '前往部署页检查并启用 DNS 旁路' : coreActionLabel}
+                  aria-label={coreActionLabel}
+                  disabled={!serviceStatus || serviceAction !== null || (!isRunning && !settings)}
+                  onClick={() => controlService(coreAction)}
+                  className={`grid size-7 place-items-center enabled:cursor-pointer disabled:opacity-40 transition-colors ${
+                    isRunning
+                      ? 'text-rose-700 dark:text-rose-300 enabled:hover:bg-rose-500/20'
+                      : 'text-emerald-700 dark:text-emerald-300 enabled:hover:bg-emerald-500/20'
+                  }`}
+                >
+                  <CoreActionIcon className={`size-3.5 ${serviceAction ? 'animate-spin' : 'fill-current'}`} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
 
             {/* 主题切换器 */}
             <ThemeToggle />

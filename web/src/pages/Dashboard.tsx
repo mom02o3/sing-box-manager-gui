@@ -3,14 +3,14 @@ import RuntimeOverview from '../components/RuntimeOverview';
 import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip } from '@nextui-org/react';
 import { Play, Square, RefreshCw, HardDrive, Wifi, Info, Activity, Terminal, ArrowUpRight, Zap, Cpu } from 'lucide-react';
 import { useStore } from '../store';
-import { errorMessage, serviceApi } from '../api';
+import { errorMessage } from '../api';
 import { useNavigate } from 'react-router-dom';
-import { toast } from '../components/Toast';
+import useServiceControls from '../hooks/useServiceControls';
 import useVisibleInterval from '../hooks/useVisibleInterval';
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { serviceStatus, subscriptions, systemInfo, settings, fetchServiceStatus, fetchSubscriptions, fetchSystemInfo, fetchSettings } = useStore();
+  const { serviceStatus, subscriptions, systemInfo, settings, fetchSubscriptions, fetchSystemInfo, fetchSettings } = useStore();
 
   // 错误模态框状态
   const [errorModal, setErrorModal] = useState<{
@@ -33,52 +33,20 @@ export default function Dashboard() {
     });
   };
 
+  const { serviceAction, needsDNSBypassEnable, controlService } = useServiceControls(showError);
+
   useEffect(() => {
-    fetchServiceStatus();
     fetchSubscriptions();
     fetchSystemInfo();
     fetchSettings();
-  }, [fetchServiceStatus, fetchSettings, fetchSubscriptions, fetchSystemInfo]);
+  }, [fetchSettings, fetchSubscriptions, fetchSystemInfo]);
 
-  // 每 5 秒刷新状态和系统信息，页面隐藏时暂停
-  useVisibleInterval(() => {
-    fetchServiceStatus();
-    fetchSystemInfo();
-  }, 5000);
-
-  const handleStart = async () => {
-    try {
-      await serviceApi.start();
-      await fetchServiceStatus();
-      toast.success('服务已启动');
-    } catch (error) {
-      showError('启动失败', error);
-    }
-  };
-
-  const handleStop = async () => {
-    try {
-      await serviceApi.stop();
-      await Promise.all([fetchServiceStatus(), fetchSettings()]);
-      toast.success(settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns' ? 'DNS 旁路已停止并恢复接管资源；再次使用请检查并启用' : '服务已停止');
-    } catch (error) {
-      showError('停止失败', error);
-    }
-  };
-
-  const handleRestart = async () => {
-    try {
-      await serviceApi.restart();
-      await fetchServiceStatus();
-      toast.success('服务已重启');
-    } catch (error) {
-      showError('重启失败', error);
-    }
-  };
+  useVisibleInterval(fetchSystemInfo, 5000);
 
   const totalNodes = subscriptions.reduce((sum, sub) => sum + sub.node_count, 0);
   const enabledSubs = subscriptions.filter(sub => sub.enabled).length;
   const isRunning = serviceStatus?.running ?? false;
+  const controlsDisabled = !serviceStatus || serviceAction !== null;
 
   return (
     <div className="space-y-6">
@@ -177,7 +145,8 @@ export default function Dashboard() {
                     size="sm"
                     className="font-mono text-xs rounded-[3px] border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 font-medium transition-all"
                     startContent={<Square className="size-3.5 fill-current" />}
-                    onPress={handleStop}
+                    isDisabled={controlsDisabled}
+                    onPress={() => controlService('stop')}
                   >
                     停止服务
                   </Button>
@@ -185,7 +154,8 @@ export default function Dashboard() {
                     size="sm"
                     className="font-mono text-xs rounded-[3px] border border-zinc-200 dark:border-white/[0.1] bg-zinc-100 hover:bg-zinc-200 dark:bg-[#141720] dark:hover:bg-[#1c202d] text-zinc-700 dark:text-zinc-200 transition-all"
                     startContent={<RefreshCw className="size-3.5 text-zinc-400" />}
-                    onPress={handleRestart}
+                    isDisabled={controlsDisabled}
+                    onPress={() => controlService('restart')}
                   >
                     重启服务
                   </Button>
@@ -195,9 +165,10 @@ export default function Dashboard() {
                   size="sm"
                   className="font-mono text-xs rounded-[3px] bg-[#ff5722] hover:bg-[#ff6e40] text-white font-bold uppercase tracking-wider shadow-geek-glow transition-all"
                   startContent={<Play className="size-3.5 fill-current" />}
-                  onPress={settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns' && !settings.gateway.enabled ? () => navigate('/gateway') : handleStart}
+                  isDisabled={controlsDisabled || !settings}
+                  onPress={() => controlService('start')}
                 >
-                  {settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns' && !settings.gateway.enabled ? '检查并启用' : '启动服务'}
+                  {needsDNSBypassEnable ? '检查并启用' : '启动服务'}
                 </Button>
               )}
 
