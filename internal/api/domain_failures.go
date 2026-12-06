@@ -227,6 +227,10 @@ func (s *Server) runtimeDomainFailures(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "无法读取内核连接失败日志"})
 		return
 	}
+	bases := make(domainBases, len(failures))
+	for _, failure := range failures {
+		bases.add(failure.Domain)
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"data": gin.H{"sampled_at": now.UnixMilli(), "failures": failures}})
+	c.JSON(200, gin.H{"data": gin.H{"sampled_at": now.UnixMilli(), "failures": failures, "domain_bases": bases}})
 }

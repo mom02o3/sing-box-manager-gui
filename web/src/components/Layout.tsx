@@ -110,7 +110,7 @@ export default function Layout({ children }: LayoutProps) {
           {menuItems.map((item) => {
             const isActive =
               location.pathname === item.path ||
-              (item.path === '/configuration' && location.pathname.startsWith('/configuration/'));
+              ((item.path === '/configuration' || item.path === '/logs') && location.pathname.startsWith(`${item.path}/`));
             const Icon = item.icon;
 
             return (

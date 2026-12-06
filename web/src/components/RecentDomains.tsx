@@ -20,6 +20,8 @@ type ConnectionResult = keyof typeof connectionResults;
 
 interface RecentDomain {
   domain: string;
+  baseDomain: string;
+  selectedSuffix?: string;
   at: number;
   observedAt: number;
   rule: string;
@@ -58,7 +60,7 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
 
       const result = connection.download > 0 ? 'success' : 'unknown';
       const existing = entries.get(domain);
-      const sameConnection = existing?.connection?.id === connection.id && existing.connection.instance === connections.instance;
+      const sameConnection = existing?.connection && existing.connection.id === connection.id && existing.connection.instance === connections.instance;
       const startedAt = Date.parse(connection.started_at);
       let at = Number.isFinite(startedAt) ? startedAt : connections.sampled_at;
       if (sameConnection && existing.result === result) {
@@ -70,6 +72,8 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
       if (!supersedes(at, result, existing)) continue;
       entries.set(domain, {
         domain,
+        baseDomain: connections.domain_bases?.[domain] ?? domain,
+        selectedSuffix: existing?.selectedSuffix,
         at,
         observedAt: connections.sampled_at,
         rule: connection.rule,
@@ -81,9 +85,12 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
   }
   for (const failure of failures?.failures ?? []) {
     const { domain, failed_at: at, rule, outbound } = failure;
-    if (at < cutoff || !supersedes(at, 'failed', entries.get(domain))) continue;
+    const existing = entries.get(domain);
+    if (at < cutoff || !supersedes(at, 'failed', existing)) continue;
     entries.set(domain, {
       domain,
+      baseDomain: failures?.domain_bases?.[domain] ?? domain,
+      selectedSuffix: existing?.selectedSuffix,
       at,
       observedAt: at,
       rule,
@@ -94,15 +101,54 @@ function collectRecentDomains(history: DomainHistory, connections: ConnectionSna
   return [...entries.values()].sort((a, b) => b.at - a.at || a.domain.localeCompare(b.domain)).slice(0, maxDomains);
 }
 
+function suffixOptions(domain: string, baseDomain: string): string[] {
+  if (!baseDomain) return [];
+  if (domain === baseDomain || !domain.endsWith(`.${baseDomain}`)) return [domain];
+
+  const subdomains = domain.slice(0, -(baseDomain.length + 1)).split('.').reverse();
+  const options = [baseDomain];
+  for (const label of subdomains) options.push(`${label}.${options.at(-1)}`);
+  return options;
+}
+
+type SavedPolicies = Map<DomainPolicyID, { enabled: boolean; domains: Set<string> }>;
+
+function DomainRuleActions({ entry, saved, saving, onSelect, onAdd }: {
+  entry: RecentDomain;
+  saved: SavedPolicies;
+  saving: boolean;
+  onSelect: (domain: string, suffix: string) => void;
+  onAdd: (suffix: string, id: DomainPolicyID) => Promise<void>;
+}) {
+  const { domain, baseDomain, selectedSuffix } = entry;
+  const options = suffixOptions(domain, baseDomain);
+  if (!options.length) return <span className="text-zinc-500">公共后缀</span>;
+  const suffix = selectedSuffix && options.includes(selectedSuffix) ? selectedSuffix : options[0];
+
+  return (
+    <div className="flex flex-nowrap items-center gap-1.5">
+      <select aria-label={`${domain} 的规则后缀`} title={suffix} value={suffix} disabled={saving} onChange={event => onSelect(domain, event.target.value)} className="h-8 w-40 shrink-0 rounded-[3px] border border-white/10 bg-[#12141d] px-2 font-mono text-xs text-zinc-300 disabled:opacity-40">
+        {options.map(option => <option key={option} value={option}>{option}</option>)}
+      </select>
+      {domainPolicies.map(policy => {
+        const state = saved.get(policy.id);
+        const included = state?.domains.has(suffix) ?? false;
+        const action = state?.enabled === false ? `${policy.outboundLabel}已停用` : included ? `已加入${policy.outboundLabel}` : `加入${policy.outboundLabel}`;
+        return <button key={policy.id} type="button" title={policy.label} aria-label={`${suffix} ${action}`} className={`${buttonClass} shrink-0`} disabled={saving || included || state?.enabled === false} onClick={() => void onAdd(suffix, policy.id)}>{action}</button>;
+      })}
+    </div>
+  );
+}
+
 export default function RecentDomains({ active, interval }: { active: boolean; interval: number }) {
-  const runtime = useRuntimePolling(runtimeApi.connections, interval, !active);
+  const runtime = useRuntimePolling(runtimeApi.domainConnections, interval, !active);
   const failures = useRuntimePolling(runtimeApi.domainFailures, interval, !active);
   const fetchRules = useStore(state => state.fetchRules);
   const rules = useStore(state => state.rules);
   const [history, setHistory] = useState<DomainHistory>({ connections: null, failures: null, domains: [] });
   const [search, setSearch] = useState('');
   const [resultFilter, setResultFilter] = useState<ConnectionResult | 'all'>('all');
-  const [saving, setSaving] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   if (history.connections !== runtime.data || history.failures !== failures.data) {
     setHistory({
@@ -125,8 +171,15 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
   const filtering = Boolean(term) || resultFilter !== 'all';
   const loading = runtime.loading || failures.loading;
 
+  const selectSuffix = (domain: string, suffix: string) => {
+    setHistory(previous => ({
+      ...previous,
+      domains: previous.domains.map(entry => entry.domain === domain ? { ...entry, selectedSuffix: suffix } : entry),
+    }));
+  };
+
   const addDomain = async (domain: string, id: DomainPolicyID) => {
-    setSaving(domain);
+    setSaving(true);
     try {
       const result = await domainPolicyApi.add(id, domain);
       const message = domainPolicySaveMessage(result);
@@ -135,7 +188,7 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
     } catch (cause) {
       toast.error(errorMessage(cause, '添加域名失败'));
     } finally {
-      setSaving(null);
+      setSaving(false);
     }
   };
 
@@ -164,7 +217,7 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
               <th scope="col" className="w-[38%] px-3 py-2.5 font-medium">最近命中的策略</th>
               <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">连接状态</th>
               <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">记录时间</th>
-              <th scope="col" className="px-3 py-2.5 font-medium">操作</th>
+              <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">添加到规则</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
@@ -177,14 +230,7 @@ export default function RecentDomains({ active, interval }: { active: boolean; i
               <td className={`whitespace-nowrap px-3 py-2.5 font-medium ${connectionResults[entry.result].color}`}>{connectionResults[entry.result].label}</td>
               <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-zinc-400">{new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}</td>
               <td className="px-3 py-2.5">
-                <div className="flex gap-1.5">
-                  {domainPolicies.map(policy => {
-                    const state = saved.get(policy.id);
-                    const included = state?.domains.has(entry.domain) ?? false;
-                    const action = state?.enabled === false ? `${policy.outboundLabel}已停用` : included ? `已加入${policy.outboundLabel}` : `加入${policy.outboundLabel}`;
-                    return <button key={policy.id} type="button" title={policy.label} aria-label={`${entry.domain} ${action}`} className={buttonClass} disabled={saving !== null || included || state?.enabled === false} onClick={() => void addDomain(entry.domain, policy.id)}>{action}</button>;
-                  })}
-                </div>
+                <DomainRuleActions entry={entry} saved={saved} saving={saving} onSelect={selectSuffix} onAdd={addDomain} />
               </td>
             </tr>)}
           </tbody>

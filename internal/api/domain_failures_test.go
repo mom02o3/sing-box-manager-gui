@@ -51,6 +51,7 @@ func TestDomainFailuresFromKernelLog(t *testing.T) {
 	writeLog(now, "ERROR [41 5ms] connection: open connection to DIAL.Example:443 using outbound/direct[DIRECT]: dial tcp: refused")
 	writeLog(now, "ERROR [42 5ms] connection: open connection to 192.0.2.1:443 using outbound/direct[DIRECT]: dial tcp: refused")
 	writeLog(now, "ERROR [43 5ms] connection: open connection to alt.example:443: dial tcp: refused")
+	writeLog(now, "ERROR [45 5ms] connection: open connection to down.example.co.uk:443: dial tcp: refused")
 	writeLog(now, "DEBUG [44 3ms] router: sniffed packet protocol: dns, domain: question.example")
 	writeLog(now, "ERROR [44 5ms] connection: open packet connection to 192.0.2.53:53 using outbound/direct[DIRECT]: timeout")
 	s.domainFailures.lastScan = now.Add(-time.Second)
@@ -60,12 +61,15 @@ func TestDomainFailuresFromKernelLog(t *testing.T) {
 	}
 	w := request(s, "GET", route, nil, cookie, "")
 	var response struct {
-		Data struct{ Failures []domainFailure }
+		Data struct {
+			Failures    []domainFailure
+			DomainBases domainBases `json:"domain_bases"`
+		}
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &response); w.Code != 200 || err != nil {
 		t.Fatal(w.Code, w.Body.String(), err)
 	}
-	wantOutbounds := map[string]string{"sni.example": "Proxy", "blocked.example": "REJECT", "packet.example": "DIRECT", "dial.example": "DIRECT", "alt.example": ""}
+	wantOutbounds := map[string]string{"sni.example": "Proxy", "blocked.example": "REJECT", "packet.example": "DIRECT", "dial.example": "DIRECT", "alt.example": "", "down.example.co.uk": ""}
 	for _, failure := range response.Data.Failures {
 		if tag, ok := wantOutbounds[failure.Domain]; !ok || tag != failure.Outbound {
 			t.Errorf("unexpected failure: %+v", failure)
@@ -77,6 +81,9 @@ func TestDomainFailuresFromKernelLog(t *testing.T) {
 	}
 	if len(wantOutbounds) > 0 {
 		t.Errorf("missing failures: %+v", wantOutbounds)
+	}
+	if base := response.Data.DomainBases["down.example.co.uk"]; base != "example.co.uk" {
+		t.Errorf("unexpected base for failed connection: %q", base)
 	}
 	expired, err := s.domainFailures.snapshot(file.Name(), now.Add(6*time.Minute))
 	if err != nil || len(expired) != 0 {

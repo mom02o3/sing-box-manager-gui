@@ -27,8 +27,9 @@ type proxySnapshot struct {
 	Proxies    []runtimecontrol.Proxy `json:"proxies"`
 }
 type connectionSnapshot struct {
-	Instance  string `json:"instance"`
-	SampledAt int64  `json:"sampled_at"`
+	Instance    string      `json:"instance"`
+	SampledAt   int64       `json:"sampled_at"`
+	DomainBases domainBases `json:"domain_bases,omitempty"`
 	runtimecontrol.Connections
 }
 type closeResult struct {
@@ -126,6 +127,12 @@ func (s *Server) runtimeConnections(c *gin.Context) {
 	if err != nil {
 		runtimeError(c, err)
 		return
+	}
+	if c.Query("domain_bases") == "true" {
+		result.DomainBases = make(domainBases)
+		for _, connection := range result.Connections.Connections {
+			result.DomainBases.add(connection.Host)
+		}
 	}
 	c.JSON(200, gin.H{"data": result})
 }

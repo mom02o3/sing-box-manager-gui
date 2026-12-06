@@ -91,6 +91,38 @@ func TestRuntimeAPIAuthenticationAndRequestBoundary(t *testing.T) {
 	}
 }
 
+func TestRuntimeConnectionsDomainBases(t *testing.T) {
+	s, _, cookie := runtimeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/connections" {
+			t.Errorf("unexpected upstream request: %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{
+			"uploadTotal":0, "downloadTotal":0,
+			"connections":[
+				{"id":"1","metadata":{"host":"A.b.c.D.com."}},
+				{"id":"2","metadata":{"host":"x.example.co.uk"}},
+				{"id":"3","metadata":{"host":"x.tenant.github.io"}},
+				{"id":"4","metadata":{"host":"co.uk"}},
+				{"id":"5","metadata":{"host":"192.0.2.1"}},
+				{"id":"6","metadata":{"host":"printer"}}
+			]
+		}`)
+	})
+	const path = "/api/runtime/connections"
+	if w := request(s, "GET", path, nil, cookie, ""); w.Code != 200 || strings.Contains(w.Body.String(), "domain_bases") {
+		t.Fatalf("unexpected default response: %d %s", w.Code, w.Body.String())
+	}
+	w := request(s, "GET", path+"?domain_bases=true", nil, cookie, "")
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	got := decodeRuntimeData[connectionSnapshot](t, w).DomainBases
+	want := domainBases{"a.b.c.d.com": "d.com", "x.example.co.uk": "example.co.uk", "x.tenant.github.io": "tenant.github.io", "co.uk": "", "printer": "printer"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got domain bases %v, want %v", got, want)
+	}
+}
+
 func TestRuntimeAPIUsesAppliedTargetAndKeepsSecretsPrivate(t *testing.T) {
 	var activeCalls, draftCalls atomic.Int32
 	draft := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { draftCalls.Add(1); http.Error(w, "wrong target", 500) }))

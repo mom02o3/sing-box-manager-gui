@@ -29,7 +29,10 @@ function App() {
           <Route path="/connections" element={<Connections />} />
           <Route path="/dns-queries" element={<DNSQueries />} />
           <Route path="/rules" element={<Rules />} />
-          <Route path="/logs" element={<Logs />} />
+          <Route path="/logs" element={<Logs />}>
+            <Route path="manager" element={null} />
+            <Route path="recent-domains" element={null} />
+          </Route>
           <Route path="/settings" element={<Settings />} />
           <Route path="/agent" element={<Agent />} />
           <Route path="/gateway" element={<Gateway />} />

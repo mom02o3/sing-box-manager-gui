@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowDown, Download, Globe, Pause, Play, RefreshCw, Search, Server, Terminal, Trash2 } from 'lucide-react';
+import { Link, useMatch } from 'react-router-dom';
 import { api, authApi, errorMessage } from '../api';
 import RecentDomains from '../components/RecentDomains';
 import { toast } from '../components/Toast';
@@ -8,9 +9,9 @@ import { logLevel, type LogLevel } from '../utils/logPresentation';
 
 type LogSource = 'singbox' | 'sbm';
 const tabs = [
-  { id: 'singbox', label: '内核日志', icon: Terminal },
-  { id: 'sbm', label: '管理器日志', icon: Server },
-  { id: 'recent-domains', label: '最近连接域名', icon: Globe },
+  { id: 'singbox', path: '/logs', label: '内核日志', icon: Terminal },
+  { id: 'sbm', path: '/logs/manager', label: '管理器日志', icon: Server },
+  { id: 'recent-domains', path: '/logs/recent-domains', label: '最近连接域名', icon: Globe },
 ] as const;
 type LogLine = { id: number; text: string; level: LogLevel };
 type LogBuffer = { lines: LogLine[]; ready: boolean; gap: boolean; discarded: number };
@@ -39,11 +40,30 @@ function limitBuffer(lines: LogLine[], limit: number): LogLine[] {
   return lines.slice(start);
 }
 
+function handleTabKey(event: KeyboardEvent<HTMLAnchorElement>, index: number) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const { key, currentTarget } = event;
+  const count = tabs.length;
+  let next: number;
+  switch (key) {
+    case 'ArrowRight': next = (index + 1) % count; break;
+    case 'ArrowLeft': next = (index + count - 1) % count; break;
+    case 'Home': next = 0; break;
+    case 'End': next = count - 1; break;
+    case ' ': next = index; break;
+    default: return;
+  }
+  event.preventDefault();
+  const link = currentTarget.parentElement?.querySelectorAll<HTMLAnchorElement>('[role="tab"]')[next];
+  link?.focus();
+  link?.click();
+}
+
 export default function Logs() {
   const [preferences, updatePreferences] = usePanelPreferences();
-  const [tab, setTab] = useState<typeof tabs[number]['id']>('singbox');
-  const showingDomains = tab === 'recent-domains';
-  const activeTab = tab === 'sbm' ? 'sbm' : 'singbox';
+  const showingDomains = useMatch('/logs/recent-domains') !== null;
+  const activeTab = useMatch('/logs/manager') ? 'sbm' : 'singbox';
+  const tab = showingDomains ? 'recent-domains' : activeTab;
   const [buffers, setBuffers] = useState<Record<LogSource, LogBuffer>>({ singbox: emptyBuffer(), sbm: emptyBuffer() });
   const [paused, setPaused] = useState(false);
   const [reconnect, setReconnect] = useState(0);
@@ -241,9 +261,9 @@ export default function Logs() {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[4px] border border-white/[0.09] bg-[#07080b]">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0e1017] px-3 py-2">
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="实时日志视图">
-            {tabs.map(({ id, label, icon: Icon }) => <button key={id} id={`${id}-tab`} type="button" role="tab" aria-controls={id === 'recent-domains' ? 'recent-domains-panel' : 'log-panel'} aria-selected={tab === id} onClick={() => setTab(id)} className={`flex items-center gap-2 rounded-[3px] px-3 py-2 text-xs ${tab === id ? 'bg-white/10 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>
+            {tabs.map(({ id, path, label, icon: Icon }, index) => <Link key={id} id={`${id}-tab`} to={path} role="tab" aria-controls={id === 'recent-domains' ? 'recent-domains-panel' : 'log-panel'} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => handleTabKey(event, index)} className={`flex items-center gap-2 rounded-[3px] px-3 py-2 text-xs ${tab === id ? 'bg-white/10 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>
               <Icon className="size-3.5 text-[#ff5722]" />{label}
-            </button>)}
+            </Link>)}
           </div>
           {!showingDomains && <div className="flex flex-wrap items-center gap-2">
             <select aria-label="日志显示级别" value={level} onChange={(event) => setLevel(event.target.value as LogLevel | 'all')} className="h-8 rounded-[3px] border border-white/10 bg-[#12141d] px-2 text-xs text-zinc-300">

@@ -8,7 +8,29 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/storage"
+	"golang.org/x/net/publicsuffix"
 )
+
+// domainBases 将连接域名映射到快捷添加可用的最短后缀。空值表示域名本身是公共后缀。
+type domainBases map[string]string
+
+func (bases domainBases) add(host string) {
+	domain := normalizeDomainName(host)
+	if domain == "" {
+		return
+	}
+	if _, exists := bases[domain]; exists {
+		return
+	}
+	base, err := publicsuffix.EffectiveTLDPlusOne(domain)
+	if err != nil && !strings.Contains(domain, ".") {
+		// 单标签内网主机（例如 printer）仍可添加，已知顶级域则没有可用后缀。
+		if _, icann := publicsuffix.PublicSuffix(domain); !icann {
+			base = domain
+		}
+	}
+	bases[domain] = base
+}
 
 const (
 	directDomainPolicyID = "custom-domain-direct"
