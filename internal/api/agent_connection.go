@@ -16,11 +16,7 @@ import (
 )
 
 // managementTLS 从同一份证书生成 TLS 配置、接入指纹和 curl 公钥固定值，避免文件替换后与监听证书不一致。
-func managementTLS(certFile, keyFile string) (*tls.Config, string, string, error) {
-	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, "", "", err
-	}
+func managementTLS(certificate tls.Certificate) (*tls.Config, string, string, error) {
 	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
 	if err != nil {
 		return nil, "", "", err

@@ -97,6 +97,8 @@ export default function Settings() {
   const [showSecret, setShowSecret] = useState(false);
   const [uninstallConfirm, setUninstallConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [coreAutoStart, setCoreAutoStart] = useState<boolean | null>(null);
+  const [savingCoreAutoStart, setSavingCoreAutoStart] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -294,6 +296,19 @@ export default function Settings() {
       } finally {
         setSaving(false);
       }
+    }
+  };
+
+  const handleCoreAutoStart = async (enabled: boolean) => {
+    setSavingCoreAutoStart(true);
+    try {
+      const res = await settingsApi.updateCoreAutoStart(enabled);
+      setCoreAutoStart(res.data.data.enabled);
+      toast.success('已保存 sing-box 自动启动设置');
+    } catch (error) {
+      toast.error(errorMessage(error, '保存自动启动设置失败'));
+    } finally {
+      setSavingCoreAutoStart(false);
     }
   };
 
@@ -989,6 +1004,26 @@ export default function Settings() {
             </div>
           </div>
           <div className="p-4 space-y-4">
+            <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-4">
+              <div>
+                <p id="core-auto-start-label" className="font-mono text-xs font-semibold text-zinc-200">
+                  随管理器启动 sing-box
+                </p>
+                <p id="core-auto-start-description" className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
+                  切换即保存。下次启动管理器时使用已应用的配置。{formData.deployment_role === 'gateway' && ' 网关需已启用且状态正常。'}
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                aria-labelledby="core-auto-start-label"
+                aria-describedby="core-auto-start-description"
+                isSelected={coreAutoStart ?? settings?.auto_start_singbox ?? false}
+                isDisabled={savingCoreAutoStart}
+                onValueChange={(enabled) => void handleCoreAutoStart(enabled)}
+                classNames={{ wrapper: 'group-data-[selected=true]:bg-[#ff5722]' }}
+              />
+            </div>
+
             <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between">
               <div>
                 <p className="font-mono text-xs font-semibold text-zinc-200">

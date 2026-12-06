@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -30,20 +31,21 @@ func TestAgentConnectionUsesLoadedServerCertificate(t *testing.T) {
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config, fingerprint, pin, err := managementTLS(certPath, keyPath)
+	certificate, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		t.Fatal(err)
-	}
-	sum := sha256.Sum256(config.Certificates[0].Certificate[0])
-	if fingerprint != hex.EncodeToString(sum[:]) {
-		t.Fatal("fingerprint does not match loaded leaf certificate")
 	}
 	// 加载后文件变化不影响当前监听证书的指纹。
 	if err := os.WriteFile(certPath, []byte("changed on disk"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f := newAgentFixture(t)
-	f.s.managementFingerprint, f.s.managementPubkeyPin = fingerprint, pin
+	server, err := f.s.NewHTTPServer("192.168.50.142:19090", &certificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(server.TLSConfig.Certificates[0].Certificate[0])
+	fingerprint := hex.EncodeToString(sum[:])
 	req := httptest.NewRequest("GET", "https://192.168.50.142:19090/api/agent/connection", nil)
 	req.AddCookie(f.cookie)
 	req.Header.Set("X-Forwarded-Host", "attacker.example")

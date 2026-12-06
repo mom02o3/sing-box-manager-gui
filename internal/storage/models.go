@@ -156,8 +156,9 @@ type Settings struct {
 	RuleSetBaseURL string `json:"ruleset_base_url"` // 规则集下载地址
 
 	// 自动化设置
-	AutoApply            bool `json:"auto_apply"`            // 配置变更后自动应用
-	SubscriptionInterval int  `json:"subscription_interval"` // 订阅自动更新间隔 (分钟)，0 表示禁用
+	AutoStartSingBox     bool `json:"auto_start_singbox,omitempty"` // 管理器启动时启动内核
+	AutoApply            bool `json:"auto_apply"`                   // 配置变更后自动应用
+	SubscriptionInterval int  `json:"subscription_interval"`        // 订阅自动更新间隔 (分钟)，0 表示禁用
 
 	// GitHub 代理设置
 	GithubProxy string `json:"github_proxy"` // GitHub 代理地址，如 https://ghproxy.com/

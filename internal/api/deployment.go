@@ -101,6 +101,7 @@ func (s *Server) saveGatewaySettings(c *gin.Context) {
 	old := s.store.GetSettings()
 	settings.ImportedPolicy = old.ImportedPolicy
 	settings.ProxyPlan = old.ProxyPlan
+	settings.AutoStartSingBox = old.AutoStartSingBox
 	// Enabled 由显式应用/恢复维护，保存草案不能启动系统操作。
 	settings.Gateway.Enabled = old.Gateway.Enabled
 	if old.Gateway.Enabled && (settings.DeploymentRole != old.DeploymentRole || !reflect.DeepEqual(gateway.Normalize(settings.Gateway), gateway.Normalize(old.Gateway))) {
@@ -305,6 +306,7 @@ func (s *Server) restoreGateway(ctx context.Context, backup gatewayBackup) error
 	}
 	backup.Settings.Gateway.Enabled = false
 	backup.Settings.AutoApply = false
+	backup.Settings.AutoStartSingBox = s.store.GetSettings().AutoStartSingBox
 	if err = s.store.UpdateSettings(backup.Settings); err != nil {
 		return err
 	}

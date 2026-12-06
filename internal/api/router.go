@@ -242,6 +242,7 @@ func (s *Server) setupRoutes() {
 		// 设置
 		api.GET("/settings", s.getSettings)
 		api.PUT("/settings", s.updateSettings)
+		api.PUT("/settings/auto-start", s.updateCoreAutoStart)
 
 		// 系统 hosts
 		api.GET("/system-hosts", s.getSystemHosts)
@@ -323,11 +324,6 @@ func (s *Server) setupRoutes() {
 		s.router.GET("/", serveIndex)
 		s.router.NoRoute(serveIndex)
 	}
-}
-
-// Run 运行服务器
-func (s *Server) Run(addr string) error {
-	return s.httpServer(addr).ListenAndServe()
 }
 
 // ==================== 订阅 API ====================
@@ -753,8 +749,9 @@ func (s *Server) updateSettings(c *gin.Context) {
 	previous := s.store.GetSettings()
 	settings.ImportedPolicy = previous.ImportedPolicy
 	settings.ProxyPlan = previous.ProxyPlan
-	// 更新检查开关由独立接口保存，避免旧表单覆盖。
+	// 独立保存的开关不受常规设置表单覆盖。
 	settings.UpdateCheckDisabled = previous.UpdateCheckDisabled
+	settings.AutoStartSingBox = previous.AutoStartSingBox
 	if settings.DeploymentRole != previous.DeploymentRole || !reflect.DeepEqual(settings.Gateway, previous.Gateway) {
 		c.JSON(400, gin.H{"error": "请从部署与网关页面保存角色并显式应用"})
 		return
@@ -790,6 +787,25 @@ func (s *Server) updateSettings(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": settings, "message": "更新成功"})
+}
+
+func (s *Server) updateCoreAutoStart(c *gin.Context) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "需要布尔值 enabled"})
+		return
+	}
+	settings := s.store.GetSettings()
+	if settings.AutoStartSingBox != *req.Enabled {
+		settings.AutoStartSingBox = *req.Enabled
+		if err := s.store.UpdateSettings(settings); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": settings.AutoStartSingBox}})
 }
 
 // ==================== 系统 hosts API ====================
@@ -886,6 +902,25 @@ func (s *Server) autoApplyChange() (string, error) {
 }
 
 // ==================== 服务 API ====================
+
+// StartConfiguredCore 在启动恢复完成后按设置启动已应用的配置。
+func (s *Server) StartConfiguredCore() error {
+	settings := s.store.GetSettings()
+	if !settings.AutoStartSingBox || s.processManager.IsRunning() {
+		return nil
+	}
+	if s.agentWriteBlocked() {
+		return fmt.Errorf("Agent 变更日志不可用或仍有变更需要恢复")
+	}
+	if err := s.requireGatewayState(settings); err != nil {
+		return err
+	}
+	if err := s.processManager.Start(); err != nil {
+		return err
+	}
+	logger.Printf("已自动启动 sing-box")
+	return nil
+}
 
 func (s *Server) getServiceStatus(c *gin.Context) {
 	running := s.processManager.IsRunning()

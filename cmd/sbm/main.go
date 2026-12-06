@@ -96,10 +96,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var certificate *tls.Certificate
 	if tlsCert != "" {
-		if _, err := tls.LoadX509KeyPair(tlsCert, tlsKey); err != nil {
+		pair, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
+		if err != nil {
 			return fmt.Errorf("无法加载管理服务 TLS 证书或私钥: %w", err)
 		}
+		certificate = &pair
 	}
 	dataDir, err = filepath.Abs(dataDir)
 	if err != nil {
@@ -143,6 +146,10 @@ func run() error {
 		return fmt.Errorf("认证初始化失败，管理服务未启动；请检查数据目录中的认证文件权限和格式")
 	}
 	server.SetAllowedNetworks(allowed)
+	httpServer, err := server.NewHTTPServer(addr, certificate)
+	if err != nil {
+		return fmt.Errorf("无法准备管理服务 TLS: %w", err)
+	}
 	// 先恢复未完成的发布和 Agent 变更，再启动调度和监听。
 	if err := server.RecoverConfigPatchPublication(); err != nil {
 		return fmt.Errorf("恢复补丁发布失败: %w", err)
@@ -153,10 +160,19 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// 先绑定管理端口，避免端口冲突时留下脱离管理的内核进程。
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if err := server.StartConfiguredCore(); err != nil {
+		logger.Printf("自动启动 sing-box 失败: %v", err)
+	}
 	server.StartScheduler()
 	defer server.StopScheduler()
 	scheme := "http"
-	if tlsCert != "" {
+	if certificate != nil {
 		scheme = "https"
 	} else if !net.ParseIP(listenHost).IsLoopback() {
 		logger.Printf("警告：已启用 -allow-insecure-http，管理密码、会话和配置通过明文 HTTP 传输，请仅在可信网络使用")
@@ -164,10 +180,10 @@ func run() error {
 	logger.Printf("管理服务地址: %s://%s", scheme, addr)
 	serveErrors := make(chan error, 1)
 	go func() {
-		if tlsCert != "" {
-			serveErrors <- server.RunTLS(addr, tlsCert, tlsKey)
+		if certificate != nil {
+			serveErrors <- httpServer.ServeTLS(listener, "", "")
 		} else {
-			serveErrors <- server.Run(addr)
+			serveErrors <- httpServer.Serve(listener)
 		}
 	}()
 	select {

@@ -83,7 +83,8 @@ func (s *Server) migrationImport(c *gin.Context) {
 func (s *Server) migrationRollback(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
-	if s.store.GetSettings().Gateway.Enabled {
+	settings := s.store.GetSettings()
+	if settings.Gateway.Enabled {
 		c.JSON(409, gin.H{"error": "请先恢复活动网关"})
 		return
 	}
@@ -94,6 +95,7 @@ func (s *Server) migrationRollback(c *gin.Context) {
 		return
 	}
 	data.Settings.AutoApply = false
+	data.Settings.AutoStartSingBox = settings.AutoStartSingBox
 	if err = s.store.Replace(&data); err != nil {
 		c.JSON(500, gin.H{"error": "恢复失败"})
 		return

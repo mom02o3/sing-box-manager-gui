@@ -101,6 +101,7 @@ export const ruleSetApi = {
 export const settingsApi = {
   get: () => api.get('/settings'),
   update: (data: unknown) => api.put('/settings', data),
+  updateCoreAutoStart: (enabled: boolean) => api.put<{ data: { enabled: boolean } }>('/settings/auto-start', { enabled }),
   getSystemHosts: () => api.get('/system-hosts'),
 };
 

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -419,19 +420,20 @@ func (s *Server) logout(c *gin.Context) {
 // AuthReady 在启动调度器或监听前提供失败关闭的初始化检查。
 func (s *Server) AuthReady() bool                          { return s.auth != nil }
 func (s *Server) SetAllowedNetworks(networks []*net.IPNet) { s.allowedNetworks = networks }
-func (s *Server) RunTLS(addr, cert, key string) error {
-	config, fingerprint, pin, err := managementTLS(cert, key)
+
+// NewHTTPServer 准备监听配置和对应的 Agent 接入指纹。
+func (s *Server) NewHTTPServer(addr string, certificate *tls.Certificate) (*http.Server, error) {
+	server := &http.Server{Addr: addr, Handler: s.router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	if certificate == nil {
+		return server, nil
+	}
+	config, fingerprint, pin, err := managementTLS(*certificate)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.managementFingerprint, s.managementPubkeyPin = fingerprint, pin
-	server := s.httpServer(addr)
 	server.TLSConfig = config
-	return server.ListenAndServeTLS("", "")
-}
-
-func (s *Server) httpServer(addr string) *http.Server {
-	return &http.Server{Addr: addr, Handler: s.router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	return server, nil
 }
 
 // 不使用会转储请求头的默认 recovery，避免 Cookie/订阅内容进入错误日志。

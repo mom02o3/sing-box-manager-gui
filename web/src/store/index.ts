@@ -122,6 +122,7 @@ export interface Settings {
   dns_query_log_enabled?: boolean;
   final_outbound: string;
   ruleset_base_url: string;
+  auto_start_singbox?: boolean;
   auto_apply: boolean;           // 配置变更后自动应用
   subscription_interval: number; // 订阅自动更新间隔 (分钟)
   github_proxy: string;          // GitHub 代理地址
