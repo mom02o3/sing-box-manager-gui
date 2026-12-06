@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +16,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/xiaobei/singbox-manager/internal/service"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
@@ -90,9 +91,9 @@ func customRuleSetSummaries(data *storage.AppData, patchReferences map[string][]
 }
 
 func customRuleSetRevision(set storage.CustomRuleSet) string {
-	if r := set.Remote; r != nil {
-		// 未修改内容的自动刷新不使正在编辑的表单过期。
-		set.Remote = &storage.RemoteRuleSet{URL: r.URL, IntervalMinutes: r.IntervalMinutes}
+	if set.Remote != nil {
+		// 远程规则集的修订版本只取决于名称和下载设置。
+		set.Source = storage.CustomRuleSetSource{}
 	}
 	raw, _ := json.Marshal(set)
 	return configHash(raw)
@@ -123,7 +124,9 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 		Revision string          `json:"revision"`
 		Remote   *struct {
 			URL             string `json:"url"`
+			Format          string `json:"format"`
 			IntervalMinutes *int   `json:"interval_minutes"`
+			UseGitHubProxy  bool   `json:"use_github_proxy"`
 		} `json:"remote"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, storage.MaxCustomRuleSetBytes+8192)
@@ -162,9 +165,23 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 		}
 		set.Source = source
 	} else {
-		sourceURL, err := service.RemoteRuleSetURL(req.Remote.URL)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+		sourceURL, err := url.Parse(strings.TrimSpace(req.Remote.URL))
+		if err != nil || (sourceURL.Scheme != "http" && sourceURL.Scheme != "https") || sourceURL.Hostname() == "" {
+			c.JSON(400, gin.H{"error": "请输入有效的 HTTP 或 HTTPS 规则集地址"})
+			return
+		}
+		sourceURL.Fragment, sourceURL.RawFragment = "", ""
+		format := req.Remote.Format
+		if format == "" {
+			switch strings.ToLower(path.Ext(sourceURL.Path)) {
+			case ".json":
+				format = storage.RuleSetFormatSource
+			case ".srs":
+				format = storage.RuleSetFormatBinary
+			}
+		}
+		if format != storage.RuleSetFormatSource && format != storage.RuleSetFormatBinary {
+			c.JSON(400, gin.H{"error": "请选择规则集格式（JSON 或 SRS）"})
 			return
 		}
 		interval := storage.DefaultRemoteRuleSetInterval
@@ -173,23 +190,12 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 		} else if old.Remote != nil {
 			interval = old.Remote.IntervalMinutes
 		}
-		if interval < 0 || int64(interval) > math.MaxInt64/int64(time.Minute) {
-			c.JSON(400, gin.H{"error": "更新间隔必须为非负整数分钟"})
+		if interval < 1 || int64(interval) > math.MaxInt64/int64(time.Minute) {
+			c.JSON(400, gin.H{"error": "更新间隔必须为有效的正整数分钟"})
 			return
 		}
-		set.Remote = &storage.RemoteRuleSet{URL: sourceURL, IntervalMinutes: interval}
-		if old.Remote != nil && old.Remote.URL == sourceURL {
-			*set.Remote, set.Source = *old.Remote, old.Source
-			set.Remote.IntervalMinutes = interval
-		} else {
-			source, err := service.FetchRemoteRuleSet(c.Request.Context(), sourceURL)
-			if err != nil {
-				c.JSON(422, gin.H{"error": err.Error()})
-				return
-			}
-			now := time.Now().UTC()
-			set.Remote.LastAttemptAt, set.Remote.LastSuccessAt = now, now
-			set.Source = source
+		set.Remote = &storage.RemoteRuleSet{
+			URL: sourceURL.String(), Format: format, IntervalMinutes: interval, UseGitHubProxy: req.Remote.UseGitHubProxy,
 		}
 	}
 	patchReferences := s.customRuleSetPatchReferences(data)
@@ -204,7 +210,7 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 			c.JSON(status, gin.H{"data": customRuleSetSummaries(data, patchReferences), "application": "unchanged"})
 			return
 		}
-		apply = !ruleSetRulesEqual(old.Source, set.Source) && customRuleSetInUse(data, tag, patchReferences)
+		apply = ruleSetDefinitionChanged(old, set) && customRuleSetInUse(data, tag, patchReferences)
 		data.CustomRuleSets[index] = set
 	}
 	if apply && set.Remote != nil {
@@ -241,10 +247,29 @@ func (s *Server) saveCustomRuleSet(c *gin.Context) {
 	c.JSON(status, response)
 }
 
-func ruleSetRulesEqual(a, b storage.CustomRuleSetSource) bool {
-	left, _ := json.Marshal(a.Rules)
-	right, _ := json.Marshal(b.Rules)
-	return bytes.Equal(left, right)
+func ruleSetDefinitionChanged(old, next storage.CustomRuleSet) bool {
+	if old.Remote != nil && next.Remote != nil {
+		return *old.Remote != *next.Remote
+	}
+	if old.Remote != nil || next.Remote != nil {
+		return true
+	}
+	left, _ := json.Marshal(old.Source.Rules)
+	right, _ := json.Marshal(next.Source.Rules)
+	return !bytes.Equal(left, right)
+}
+
+func (s *Server) checkRemoteRuleSetCandidate(data *storage.AppData) error {
+	raw, err := s.buildData(data, true)
+	if err == nil && (data.Settings.DeploymentRole != "gateway" || s.platform == "linux") {
+		if _, versionErr := s.processManager.Version(); versionErr == nil {
+			err = s.processManager.CheckConfig([]byte(raw))
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("候选配置校验失败：%w", err)
+	}
+	return nil
 }
 
 func customRuleSetInUse(data *storage.AppData, tag string, patchReferences map[string][]string) bool {

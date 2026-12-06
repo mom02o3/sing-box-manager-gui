@@ -7,12 +7,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 const MaxCustomRuleSetBytes = 1 << 20
 const CustomRuleSetType = "rule_set"
 const DefaultRemoteRuleSetInterval = 24 * 60
+const RuleSetFormatSource = "source"
+const RuleSetFormatBinary = "binary"
 
 type CustomRuleSet struct {
 	Tag    string              `json:"tag"`
@@ -22,30 +23,10 @@ type CustomRuleSet struct {
 }
 
 type RemoteRuleSet struct {
-	URL             string    `json:"url"`
-	IntervalMinutes int       `json:"interval_minutes"`
-	LastAttemptAt   time.Time `json:"last_attempt_at"`
-	LastSuccessAt   time.Time `json:"last_success_at"`
-	LastError       string    `json:"last_error,omitempty"`
-}
-
-type RemoteRuleSetTarget struct {
-	Tag    string
-	Remote RemoteRuleSet
-}
-
-func (s *JSONStore) DueRemoteRuleSets(now time.Time) []RemoteRuleSetTarget {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var due []RemoteRuleSetTarget
-	for _, set := range s.data.CustomRuleSets {
-		remote := set.Remote
-		if remote != nil && remote.IntervalMinutes > 0 &&
-			!remote.LastAttemptAt.Add(time.Duration(remote.IntervalMinutes)*time.Minute).After(now) {
-			due = append(due, RemoteRuleSetTarget{Tag: set.Tag, Remote: *remote})
-		}
-	}
-	return due
+	URL             string `json:"url"`
+	Format          string `json:"format"`
+	IntervalMinutes int    `json:"interval_minutes"`
+	UseGitHubProxy  bool   `json:"use_github_proxy,omitempty"`
 }
 
 type CustomRuleSetSource struct {

@@ -126,6 +126,12 @@ type RuleSet struct {
 	Rules          []map[string]json.RawMessage `json:"rules,omitempty"`
 	URL            string                       `json:"url,omitempty"`
 	DownloadDetour string                       `json:"download_detour,omitempty"`
+	HTTPClient     *ruleSetHTTPClient           `json:"http_client,omitempty"`
+	UpdateInterval string                       `json:"update_interval,omitempty"`
+}
+
+type ruleSetHTTPClient struct {
+	DomainResolver string `json:"domain_resolver"`
 }
 
 // ExperimentalConfig 实验性配置
@@ -197,8 +203,8 @@ func (b *ConfigBuilder) WithSingBoxVersion(versionOutput string) *ConfigBuilder 
 
 // buildRuleSetURL 构建规则集 URL（支持 GitHub 代理）
 func (b *ConfigBuilder) buildRuleSetURL(originalURL string) string {
-	if b.settings.GithubProxy != "" {
-		return b.settings.GithubProxy + originalURL
+	if proxy := b.settings.GithubProxy; proxy != "" && !strings.HasPrefix(originalURL, proxy) {
+		return proxy + originalURL
 	}
 	return originalURL
 }
@@ -235,7 +241,7 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 	if err := b.applyImportedDNS(config.DNS); err != nil {
 		return nil, err
 	}
-	if err := b.addCustomRuleSets(config.Route); err != nil {
+	if err := b.addCustomRuleSets(config); err != nil {
 		return nil, err
 	}
 	if err := b.validateOutbounds(config); err != nil {

@@ -68,7 +68,6 @@ type Server struct {
 	systemdManager    *daemon.SystemdManager
 	kernelManager     *kernel.Manager
 	scheduler         *service.Scheduler
-	ruleSetUpdates    remoteRuleSetScheduler
 	agentTokens       *agentTokenStore
 	agent             *agentManager
 	auditLog          *auditLog
@@ -149,7 +148,6 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 // StartScheduler 启动定时任务调度器
 func (s *Server) StartScheduler() {
 	s.scheduler.Start()
-	s.startRemoteRuleSetUpdates()
 	s.startGatewayClientObservation()
 	s.updater.run(func() bool { return !s.store.GetSettings().UpdateCheckDisabled }, func() string { return s.store.GetSettings().GithubProxy })
 }
@@ -158,7 +156,6 @@ func (s *Server) StartScheduler() {
 func (s *Server) StopScheduler() {
 	s.updater.shutdown()
 	s.stopGatewayClientObservation()
-	s.stopRemoteRuleSetUpdates()
 	s.scheduler.Stop()
 }
 
@@ -233,7 +230,6 @@ func (s *Server) setupRoutes() {
 		api.GET("/custom-rule-sets/:tag", s.getCustomRuleSet)
 		api.POST("/custom-rule-sets", s.saveCustomRuleSet)
 		api.PUT("/custom-rule-sets/:tag", s.saveCustomRuleSet)
-		api.POST("/custom-rule-sets/:tag/refresh", s.refreshRemoteRuleSet)
 		api.DELETE("/custom-rule-sets/:tag", s.deleteCustomRuleSet)
 
 		// 规则组管理

@@ -7,7 +7,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
-func (b *ConfigBuilder) addCustomRuleSets(route *RouteConfig) error {
+func (b *ConfigBuilder) addCustomRuleSets(config *SingBoxConfig) error {
 	if len(b.customRuleSets) == 0 {
 		return nil
 	}
@@ -24,16 +24,35 @@ func (b *ConfigBuilder) addCustomRuleSets(route *RouteConfig) error {
 		if !used[set.Tag] {
 			continue
 		}
-		inline, err := b.inlineCustomRuleSet(set)
+		definition, err := b.customRuleSetDefinition(set)
 		if err != nil {
 			return err
 		}
-		route.RuleSet = append(route.RuleSet, inline)
+		config.Route.RuleSet = append(config.Route.RuleSet, definition)
+		if definition.Type == "remote" && config.Experimental == nil {
+			config.Experimental = &ExperimentalConfig{CacheFile: &CacheFileConfig{Enabled: true}}
+		}
 	}
 	return nil
 }
 
-func (b *ConfigBuilder) inlineCustomRuleSet(set storage.CustomRuleSet) (RuleSet, error) {
+func (b *ConfigBuilder) customRuleSetDefinition(set storage.CustomRuleSet) (RuleSet, error) {
+	if remote := set.Remote; remote != nil {
+		definition := RuleSet{
+			Tag: set.Tag, Type: "remote", Format: remote.Format, URL: remote.URL,
+			UpdateInterval: fmt.Sprintf("%dm", remote.IntervalMinutes),
+		}
+		if remote.UseGitHubProxy {
+			definition.URL = b.buildRuleSetURL(remote.URL)
+		}
+		if b.profile.Known && (b.profile.Major > 1 || b.profile.Major == 1 && b.profile.Minor >= 14) {
+			// 显式 HTTP 客户端自行直连拨号，经由引导解析器获取下载主机地址。
+			definition.HTTPClient = &ruleSetHTTPClient{DomainResolver: "dns_direct"}
+		} else {
+			definition.DownloadDetour = "DIRECT"
+		}
+		return definition, nil
+	}
 	if b.profile.Known && (b.profile.Major < 1 || b.profile.Major == 1 && b.profile.Minor < 10) {
 		return RuleSet{}, fmt.Errorf("自定义规则集需要 sing-box 1.10 或以上")
 	}
@@ -75,16 +94,18 @@ func (b *ConfigBuilder) ResolvePatchedCustomRuleSets(raw string) (string, []stri
 	}
 	var tags []string
 	var added []RuleSet
+	var addedRemote bool
 	for _, set := range b.customRuleSets {
 		if !missing[set.Tag] {
 			continue
 		}
 		tags = append(tags, set.Tag)
-		inline, err := b.inlineCustomRuleSet(set)
+		definition, err := b.customRuleSetDefinition(set)
 		if err != nil {
 			return raw, tags, err
 		}
-		added = append(added, inline)
+		added = append(added, definition)
+		addedRemote = addedRemote || definition.Type == "remote"
 	}
 	if len(added) == 0 {
 		return raw, nil, nil
@@ -125,6 +146,21 @@ func (b *ConfigBuilder) ResolvePatchedCustomRuleSets(raw string) (string, []stri
 		return raw, tags, err
 	}
 	config["route"] = encodedRoute
+	if addedRemote {
+		experimental := map[string]json.RawMessage{}
+		if encoded := config["experimental"]; len(encoded) > 0 {
+			if err := json.Unmarshal(encoded, &experimental); err != nil {
+				return raw, tags, err
+			}
+		}
+		if experimental != nil && experimental["cache_file"] == nil {
+			experimental["cache_file"] = json.RawMessage(`{"enabled":true}`)
+			config["experimental"], err = json.Marshal(experimental)
+			if err != nil {
+				return raw, tags, err
+			}
+		}
+	}
 	out, err := json.MarshalIndent(config, "", "  ")
 	return string(out), tags, err
 }

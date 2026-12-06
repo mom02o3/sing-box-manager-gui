@@ -82,22 +82,26 @@ func TestPatchedRuleSetsResolveDNSAndPreserveExplicitDefinitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := gwBuilder(storage.DefaultSettings(), nil).WithCustomRuleSets([]storage.CustomRuleSet{
+	settings := storage.DefaultSettings()
+	settings.ClashAPIPort = 0
+	settings.GithubProxy = "https://mirror.example/"
+	b := gwBuilder(settings, nil).WithSingBoxVersion("1.13.0").WithCustomRuleSets([]storage.CustomRuleSet{
 		{Tag: "resolved", Source: source},
 		{Tag: "explicit", Source: source},
 		{Tag: "unused", Source: source},
+		{Tag: "remote", Remote: &storage.RemoteRuleSet{Format: "source", URL: "https://mirror.example/https://example.com/rules.json", IntervalMinutes: 45, UseGitHubProxy: true}},
 	})
-	raw := `{"route":{"rule_set":[{"type":"inline","tag":"explicit","rules":[{"domain":"from-patch.example"}]}]},"dns":{"rules":[{"type":"logical","mode":"and","rules":[{"rule_set":["explicit","resolved"]}],"action":"reject"}]}}`
+	raw := `{"route":{"rule_set":[{"type":"inline","tag":"explicit","rules":[{"domain":"from-patch.example"}]}]},"dns":{"rules":[{"type":"logical","mode":"and","rules":[{"rule_set":["explicit","resolved","remote"]}],"action":"reject"}]}}`
 	output, added, err := b.ResolvePatchedCustomRuleSets(raw)
-	if err != nil || !slices.Equal(added, []string{"resolved"}) {
+	if err != nil || !slices.Equal(added, []string{"resolved", "remote"}) {
 		t.Fatal(added, err)
 	}
-	for _, want := range []string{`"from-patch.example"`, `"library.example"`, `"resolved"`} {
+	for _, want := range []string{`"from-patch.example"`, `"library.example"`, `"resolved"`, `"type": "remote"`, `"download_detour": "DIRECT"`, `"update_interval": "45m"`, `"cache_file"`, `"url": "https://mirror.example/https://example.com/rules.json"`} {
 		if !strings.Contains(output, want) {
 			t.Fatal(want, output)
 		}
 	}
-	if strings.Contains(output, `"unused"`) || strings.Count(output, `"tag": "explicit"`) != 1 {
+	if strings.Contains(output, `"unused"`) || strings.Contains(output, `"http_client"`) || strings.Count(output, `"tag": "explicit"`) != 1 {
 		t.Fatal(output)
 	}
 }

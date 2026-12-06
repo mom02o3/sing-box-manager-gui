@@ -1,14 +1,16 @@
 import { api } from './index';
 
+export type RemoteRuleSetFormat = 'source' | 'binary';
+
 interface RemoteRuleSetSettings {
   url: string;
   interval_minutes: number;
+  format?: RemoteRuleSetFormat;
+  use_github_proxy?: boolean;
 }
 
 interface RemoteRuleSet extends RemoteRuleSetSettings {
-  last_attempt_at: string;
-  last_success_at: string;
-  last_error?: string;
+  format: RemoteRuleSetFormat;
 }
 
 export interface CustomRuleSetSummary {
@@ -30,7 +32,6 @@ interface RuleSetDetails {
 interface SaveResult {
   data: CustomRuleSetSummary[];
   application: 'saved' | 'applied' | 'failed' | 'unchanged';
-  refresh_error?: string;
 }
 
 interface SaveRuleSet {
@@ -50,8 +51,6 @@ export const customRuleSetsApi = {
       ? (await api.put(`${path}/${encodeURIComponent(tag)}`, data, { timeout: 120000 })).data
       : (await api.post(path, data)).data;
   },
-  refresh: async (tag: string): Promise<SaveResult> =>
-    (await api.post(`${path}/${encodeURIComponent(tag)}/refresh`, undefined, { timeout: 120000 })).data,
   delete: async (tag: string, revision: string): Promise<CustomRuleSetSummary[]> =>
     (await api.delete(`${path}/${encodeURIComponent(tag)}`, { params: { revision } })).data.data,
 };

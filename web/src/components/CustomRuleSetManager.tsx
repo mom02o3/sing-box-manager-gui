@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
-import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Radio, RadioGroup, Spinner, Textarea } from '@nextui-org/react';
-import { Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Radio, RadioGroup, Spinner, Textarea } from '@nextui-org/react';
+import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { errorMessage } from '../api';
-import { customRuleSetsApi, type CustomRuleSetSummary } from '../api/customRuleSets';
+import { customRuleSetsApi, type CustomRuleSetSummary, type RemoteRuleSetFormat } from '../api/customRuleSets';
 import { formatJSON } from '../utils/formatJSON';
 import { toast } from './Toast';
+import { AppSelect, SelectItem } from './AppSelect';
 
 const matchLabels: Record<string, string> = {
   domain: '完整域名',
@@ -25,10 +26,12 @@ interface RuleSetEditor {
   json: string;
   remote: boolean;
   url: string;
+  format: RemoteRuleSetFormat | 'auto';
   interval: string;
+  useGitHubProxy: boolean;
 }
 
-const newEditor: RuleSetEditor = { name: '', json: '', remote: false, url: '', interval: '1440' };
+const newEditor: RuleSetEditor = { name: '', json: '', remote: true, url: '', format: 'auto', interval: '1440', useGitHubProxy: false };
 
 interface Props {
   sets: CustomRuleSetSummary[] | null;
@@ -42,7 +45,6 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
   const [editor, setEditor] = useState<RuleSetEditor | null>(null);
   const [deleting, setDeleting] = useState<CustomRuleSetSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState<string | null>(null);
   const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -52,9 +54,11 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     try {
       const { data, revision } = await customRuleSetsApi.get(set.tag);
       setEditor({
-        ...newEditor, tag: data.tag, revision, name: data.name, json: JSON.stringify(data.source, null, 2),
+        ...newEditor, tag: data.tag, revision, name: data.name, json: data.remote ? '' : JSON.stringify(data.source, null, 2),
         remote: !!data.remote, url: data.remote?.url ?? '',
+        format: data.remote?.format ?? 'auto',
         interval: data.remote ? String(data.remote.interval_minutes) : newEditor.interval,
+        useGitHubProxy: !!data.remote?.use_github_proxy,
       });
     } catch (cause) {
       setError(errorMessage(cause, '读取规则集失败'));
@@ -97,8 +101,8 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     let source: unknown = undefined;
     const interval = Number(editor.interval);
     if (editor.remote) {
-      if (!editor.interval.trim() || !Number.isSafeInteger(interval) || interval < 0) {
-        setError('更新间隔须为非负整数分钟');
+      if (!Number.isSafeInteger(interval) || interval < 1) {
+        setError('更新间隔须为正整数分钟');
         return;
       }
     } else {
@@ -113,7 +117,12 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     try {
       const result = await customRuleSetsApi.save({
         name: editor.name, revision: editor.revision, source,
-        remote: editor.remote ? { url: editor.url, interval_minutes: interval } : undefined,
+        remote: editor.remote ? {
+          url: editor.url,
+          format: editor.format === 'auto' ? undefined : editor.format,
+          interval_minutes: interval,
+          use_github_proxy: editor.useGitHubProxy,
+        } : undefined,
       }, editor.tag);
       onUpdated(result.data);
       setEditor(null);
@@ -124,26 +133,6 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
     } catch (cause) {
       setError(errorMessage(cause, '保存规则集失败'));
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const refresh = async (set: CustomRuleSetSummary) => {
-    if (busy) return;
-    setBusy(true);
-    setRefreshing(set.tag);
-    setError('');
-    try {
-      const result = await customRuleSetsApi.refresh(set.tag);
-      onUpdated(result.data);
-      if (!result.refresh_error && result.application !== 'failed') {
-        toast.success(result.application === 'unchanged' ? '规则集已刷新，内容没有变化' :
-          result.application === 'applied' ? '规则集已刷新并应用' : '规则集已刷新');
-      }
-    } catch (cause) {
-      setError(errorMessage(cause, '刷新规则集失败'));
-    } finally {
-      setRefreshing(null);
       setBusy(false);
     }
   };
@@ -182,17 +171,29 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
               <Input label="规则集名称" variant="bordered" value={editor.name} isDisabled={busy} onValueChange={name => setEditor({ ...editor, name })} />
               <RadioGroup label="规则集来源" orientation="horizontal" isDisabled={busy}
                 value={editor.remote ? 'remote' : 'local'} onValueChange={value => setEditor({ ...editor, remote: value === 'remote' })}>
+                <Radio value="remote">远程 URL（由 sing-box 下载）</Radio>
                 <Radio value="local">本地 JSON</Radio>
-                <Radio value="remote">远程 URL</Radio>
               </RadioGroup>
               {editor.remote ? (
                 <>
-                  <Input label="远程规则集 URL" type="url" placeholder="https://example.com/rules.json"
-                    description="填写 sing-box 域名规则集 JSON 的下载地址。"
+                  <Input label="远程规则集 URL" type="url" placeholder="https://example.com/rules.srs"
                     variant="bordered" isDisabled={busy} value={editor.url} onValueChange={url => setEditor({ ...editor, url })} />
-                  <Input label="更新间隔（分钟）" type="number" min={0} step={1}
-                    description="默认 1440 分钟（每天一次），填 0 时仅手动刷新。"
+                  <AppSelect label="规则集格式" selectedKeys={[editor.format]} disallowEmptySelection isDisabled={busy}
+                    onChange={event => setEditor({ ...editor, format: event.target.value as RuleSetEditor['format'] })}>
+                    <SelectItem key="auto">按 URL 后缀识别</SelectItem>
+                    <SelectItem key="binary">SRS 二进制</SelectItem>
+                    <SelectItem key="source">JSON 源文件</SelectItem>
+                  </AppSelect>
+                  <Input label="更新间隔（分钟）" type="number" min={1} step={1}
+                    description="默认每天更新一次。"
                     variant="bordered" isDisabled={busy} value={editor.interval} onValueChange={interval => setEditor({ ...editor, interval })} />
+                  <div>
+                    <Checkbox size="sm" isDisabled={busy} isSelected={editor.useGitHubProxy} aria-describedby="rule-set-mirror-help"
+                      onValueChange={useGitHubProxy => setEditor({ ...editor, useGitHubProxy })}>
+                      使用 GitHub 下载加速镜像
+                    </Checkbox>
+                    <p id="rule-set-mirror-help" className="mt-1 text-xs text-default-600">使用系统设置中的镜像。镜像地址留空时使用原始 URL。</p>
+                  </div>
                 </>
               ) : (
                 <>
@@ -240,24 +241,20 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
                     <li key={set.tag} className="flex flex-wrap items-start justify-between gap-2 py-3">
                       <div className="min-w-0 flex-1 basis-52 space-y-1">
                         <p className="break-words text-sm font-semibold">{set.name}</p>
-                        <p className="text-xs text-default-600">
-                          {[`版本 ${set.version}`, `${set.rule_count} 条规则`, ...Object.entries(set.match_counts).map(([field, count]) => `${count} 个${matchLabels[field] ?? field}`)].join(' · ')}
-                        </p>
+                        {set.remote ? (
+                          <p className="text-xs text-default-600">
+                            {`远程 ${set.remote.format === 'binary' ? 'SRS' : 'JSON'} · 每 ${set.remote.interval_minutes} 分钟更新${set.remote.use_github_proxy ? ' · 使用 GitHub 镜像' : ''}`}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-default-600">
+                            {[`版本 ${set.version}`, `${set.rule_count} 条规则`, ...Object.entries(set.match_counts).map(([field, count]) => `${count} 个${matchLabels[field] ?? field}`)].join(' · ')}
+                          </p>
+                        )}
                         <p className="break-words text-xs text-default-600">
                           {set.references.length ? `引用自 ${set.references.join('、')}` : '尚未引用'}
                         </p>
-                        {set.remote && (
-                          <>
-                            <p className="break-words text-xs text-default-600">
-                              {`远程 JSON · ${set.remote.interval_minutes ? `每 ${set.remote.interval_minutes} 分钟` : '仅手动刷新'} · 上次成功 ${new Date(set.remote.last_success_at).toLocaleString()}`}
-                            </p>
-                            {set.remote.last_error && <p className="break-words text-xs text-danger" role="status">刷新失败，仍使用上次成功内容。{set.remote.last_error}</p>}
-                          </>
-                        )}
                       </div>
                       <div className="flex gap-1">
-                        {set.remote && <Button size="sm" variant="light" startContent={<RefreshCw size={13} />} isDisabled={busy} isLoading={refreshing === set.tag}
-                          aria-label={`刷新规则集 ${set.name}`} onPress={() => void refresh(set)}>刷新</Button>}
                         <Button size="sm" variant="light" startContent={<Pencil size={13} />} isDisabled={busy} aria-label={`编辑规则集 ${set.name}`} onPress={() => void openEditor(set)}>编辑</Button>
                         <Button size="sm" variant="light" color="danger" startContent={<Trash2 size={13} />} isDisabled={busy || !!set.references.length} aria-label={`删除规则集 ${set.name}`} onPress={() => { setError(''); setDeleting(set); }}>删除</Button>
                       </div>

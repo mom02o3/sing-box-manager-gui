@@ -249,7 +249,7 @@ func (b *ConfigBuilder) domainRuleSet(tag string) bool {
 	}
 	if !b.settings.ImportedPolicy.HasRuleSet(tag) {
 		for _, set := range b.customRuleSets {
-			if set.Tag == tag {
+			if set.Tag == tag && set.Remote == nil {
 				return true
 			}
 		}

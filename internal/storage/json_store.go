@@ -92,6 +92,17 @@ func (s *JSONStore) load() error {
 	if s.data.RuleGroups == nil && s.data.SchemaVersion < 2 {
 		s.data.RuleGroups = DefaultRuleGroups()
 	}
+	for i := range s.data.CustomRuleSets {
+		set := &s.data.CustomRuleSets[i]
+		if remote := set.Remote; remote != nil && remote.Format == "" {
+			// 旧版只下载 JSON，允许用任意扩展名。新版由内核按正数间隔刷新。
+			remote.Format = RuleSetFormatSource
+			if remote.IntervalMinutes <= 0 {
+				remote.IntervalMinutes = DefaultRemoteRuleSetInterval
+			}
+			set.Source = CustomRuleSetSource{}
+		}
+	}
 
 	// 迁移旧的路径格式（移除多余的 data/ 前缀）
 	needSave := s.data.SchemaVersion < 2 || s.data.Settings.DeploymentRole == ""

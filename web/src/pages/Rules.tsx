@@ -590,7 +590,7 @@ export default function Rules() {
                   ) : !customRuleSets ? (
                     <Spinner size="sm" aria-label="正在读取自定义规则集" />
                   ) : !customRuleSets.length ? (
-                    <p className="text-xs text-default-500">请先在分流规则页的「自定义规则集」中导入 JSON。</p>
+                    <p className="text-xs text-default-500">请先在分流规则页的「自定义规则集」中添加规则集。</p>
                   ) : formData.values.length > 0 && !selectedCustomRuleSet ? (
                     <p role="alert" className="text-xs text-danger">规则集已不存在，请重新选择。</p>
                   ) : null}
