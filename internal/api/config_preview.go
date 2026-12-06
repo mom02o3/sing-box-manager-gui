@@ -39,7 +39,7 @@ func configPreview(redacted string, raw []byte) (string, configPreviewInfo) {
 	return redacted[:end], configPreviewInfo{Bytes: len(raw), Hash: configHash(raw), PreviewBytes: end, Truncated: end < len(redacted)}
 }
 
-// 浏览器直接保存附件，不把完整配置再次解码或挂载到页面 DOM。
+// 完整配置由浏览器另页打开或保存为附件，避免增大审阅页面的载荷。
 func (s *Server) downloadConfig(c *gin.Context) {
 	source := c.Query("source")
 	var raw []byte
@@ -70,14 +70,18 @@ func (s *Server) downloadConfig(c *gin.Context) {
 		return
 	}
 	if c.Query("hash") != configHash(raw) {
-		c.JSON(http.StatusConflict, gin.H{"error": "配置已变化或缺少摘要，请刷新预览后重新下载"})
+		c.JSON(http.StatusConflict, gin.H{"error": "配置已变化或缺少摘要，请刷新预览后重试"})
 		return
 	}
 	redacted := redactJSON(string(raw))
 	if redacted == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "配置不是有效 JSON，无法安全脱敏下载"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "配置不是有效 JSON，无法安全脱敏"})
 		return
 	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="sing-box-%s-redacted.json"`, source))
+	disposition := "attachment"
+	if c.Query("disposition") == "inline" {
+		disposition = "inline"
+	}
+	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename="sing-box-%s-redacted.json"`, disposition, source))
 	c.Data(http.StatusOK, "application/json; charset=utf-8", []byte(redacted))
 }

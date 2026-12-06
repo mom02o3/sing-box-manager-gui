@@ -95,15 +95,27 @@ func TestConfigReviewBoundedResponsesAndCompleteDownloads(t *testing.T) {
 	}
 	for source, raw := range map[string]string{"current": current, "candidate": candidate, "previous": previous} {
 		url := "/api/config/download?source=" + source + "&hash=" + configHash([]byte(raw))
-		if request(s, "GET", url, nil, nil, "").Code != 401 {
-			t.Fatal("download bypassed authentication")
-		}
-		w = request(s, "GET", url, nil, cookie, "")
-		if w.Code != 200 || w.Body.String() != redactJSON(raw) || !json.Valid(w.Body.Bytes()) || strings.Contains(w.Body.String(), settings.ClashAPISecret) || !strings.Contains(w.Header().Get("Content-Disposition"), source+"-redacted.json") || w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("incomplete or unsafe %s download: %d", source, w.Code)
-		}
-		if request(s, "GET", url+"stale", nil, cookie, "").Code != 409 {
-			t.Fatal("stale download accepted")
+		redacted := redactJSON(raw)
+		for _, mode := range []struct{ query, disposition string }{
+			{query: "", disposition: "attachment"},
+			{query: "&disposition=inline", disposition: "inline"},
+		} {
+			t.Run(source+"/"+mode.disposition, func(t *testing.T) {
+				if request(s, "GET", url+mode.query, nil, nil, "").Code != 401 {
+					t.Fatal("full configuration bypassed authentication")
+				}
+				w := request(s, "GET", url+mode.query, nil, cookie, "")
+				if w.Code != 200 || w.Body.String() != redacted || !json.Valid(w.Body.Bytes()) || strings.Contains(w.Body.String(), settings.ClashAPISecret) {
+					t.Fatalf("incomplete or unsafe full configuration: %d", w.Code)
+				}
+				wantDisposition := fmt.Sprintf(`%s; filename="sing-box-%s-redacted.json"`, mode.disposition, source)
+				if w.Header().Get("Content-Disposition") != wantDisposition || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+					t.Fatalf("unexpected headers: %v", w.Header())
+				}
+				if request(s, "GET", url+"stale"+mode.query, nil, cookie, "").Code != 409 {
+					t.Fatal("stale full configuration accepted")
+				}
+			})
 		}
 	}
 	for _, endpoint := range []string{"/api/config/diff", "/api/config/versions"} {

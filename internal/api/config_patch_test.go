@@ -121,9 +121,14 @@ func TestConfigPatchDraftPublishAndRemoval(t *testing.T) {
 	if err := json.Unmarshal(diff["candidate_info"], &info); err != nil {
 		t.Fatal(err)
 	}
-	download := request(s, "GET", "/api/config/download?source=candidate&patch=draft&hash="+info.Hash, nil, cookie, "")
+	fullConfigURL := "/api/config/download?source=candidate&patch=draft&hash=" + info.Hash
+	download := request(s, "GET", fullConfigURL, nil, cookie, "")
 	if download.Code != 200 || !strings.Contains(download.Body.String(), "work-in") || strings.Contains(download.Body.String(), "patch-private") {
 		t.Fatalf("bad draft download: %d", download.Code)
+	}
+	inline := request(s, "GET", fullConfigURL+"&disposition=inline", nil, cookie, "")
+	if inline.Code != 200 || !bytes.Equal(inline.Body.Bytes(), download.Body.Bytes()) {
+		t.Fatalf("bad inline draft JSON: %d", inline.Code)
 	}
 	if err := s.autoApplyConfig(); err != nil {
 		t.Fatal(err)
