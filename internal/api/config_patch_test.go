@@ -101,11 +101,14 @@ func TestConfigPatchDraftPublishAndRemoval(t *testing.T) {
 	  {"op":"test","select":"$.inbounds[?@.users[0].password == 'patch-private'].tag","value":"work-in"}
 	]`
 	originalRevision := field(call("GET", path, nil, 200), "revision")
+	if err := s.autoApplyConfig(); err != nil {
+		t.Fatal(err)
+	}
 	save(draft)
 	call("PUT", path, map[string]string{"revision": originalRevision, "patch": "[]"}, http.StatusConflict)
-	diff := call("GET", "/api/config/diff?patch=draft&view=preview", nil, 200)
-	if candidate := field(diff, "candidate"); !strings.Contains(candidate, "work-in") || strings.Contains(candidate, "patch-private") {
-		t.Fatalf("bad candidate preview: %s", candidate)
+	diff := call("GET", "/api/config/diff?patch=draft&view=preview&split=1", nil, 200)
+	if strings.Contains(field(diff, "candidate"), "patch-private") {
+		t.Fatal("candidate preview exposed the patch password")
 	}
 	var changes []configpatch.Change
 	if err := json.Unmarshal(diff["patch_changes"], &changes); err != nil || len(changes) != 8 {
@@ -113,6 +116,9 @@ func TestConfigPatchDraftPublishAndRemoval(t *testing.T) {
 	}
 	if bytes.Contains(diff["patch_changes"], []byte("patch-private")) {
 		t.Fatal("preview exposed a selector literal")
+	}
+	if !bytes.Contains(diff["split"], []byte("patched-direct")) || !bytes.Contains(diff["split"], []byte("work-in")) || bytes.Contains(diff["split"], []byte("patch-private")) {
+		t.Fatal("split diff did not safely include the candidate patch")
 	}
 	if change := changes[5]; change.Op != "insert_after" || change.MatchedPath == nil || *change.MatchedPath != "/route/rules/1" || change.Path != "/route/rules/2" {
 		t.Fatalf("invalid anchor preview: %+v", change)

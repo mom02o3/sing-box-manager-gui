@@ -113,7 +113,7 @@ export const configApi = {
   preview: () => api.get('/config/preview'),
   apply: (revision: string) => api.post('/config/apply', { revision }, { params: { patch: 'draft' }, timeout: 120000 }),
   check: () => api.post('/config/check', {}, { params: { patch: 'draft' } }),
-  diff: () => api.get('/config/diff', { params: { view: 'preview', patch: 'draft' } }),
+  diff: () => api.get('/config/diff', { params: { view: 'preview', patch: 'draft', split: '1' } }),
   getPatch: () => api.get('/config/patch'),
   savePatch: (patch: string, revision: string) => api.put('/config/patch', { patch, revision }),
 };

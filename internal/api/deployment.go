@@ -502,6 +502,13 @@ func (s *Server) configDiff(c *gin.Context) {
 	if c.Query("view") == "preview" {
 		data["current"], data["current_info"] = configPreview(currentText, current)
 		data["candidate"], data["candidate_info"] = configPreview(candidateText, []byte(candidate))
+		if c.Query("split") == "1" {
+			if (len(current) > 0 && currentText == "") || candidateText == "" {
+				data["split"] = configSplitDiff{Unavailable: "invalid_json"}
+			} else {
+				data["split"] = splitConfigDiff(currentText, candidateText)
+			}
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data})
 }

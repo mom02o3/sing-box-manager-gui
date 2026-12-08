@@ -8,11 +8,13 @@ import ConfirmModal from '../components/ConfirmModal';
 import { toast } from '../components/Toast';
 import ConfigPreview from '../components/ConfigPreview';
 import type { ConfigPreviewInfo } from '../components/ConfigPreview';
+import ConfigDiffView from '../components/ConfigDiffView';
+import type { ConfigSplitDiff } from '../components/ConfigDiffView';
 import ConfigPatchEditor from '../components/ConfigPatchEditor';
 import type { ConfigPatchChange, ConfigPatchState } from '../components/ConfigPatchEditor';
 
 interface ConfigVersion {name: string; hash: string; updated_at: string; bytes: number; preview: string; preview_info?: ConfigPreviewInfo}
-interface ConfigDiff { current: string; candidate: string; changed: boolean; current_info?: ConfigPreviewInfo; candidate_info?: ConfigPreviewInfo; patch_changes?: ConfigPatchChange[] | null; patch_revision?: string }
+interface ConfigDiff { current: string; candidate: string; changed: boolean; current_info?: ConfigPreviewInfo; candidate_info?: ConfigPreviewInfo; split?: ConfigSplitDiff; patch_changes?: ConfigPatchChange[] | null; patch_revision?: string }
 
 export default function Configuration() {
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
@@ -161,7 +163,7 @@ export default function Configuration() {
       </div>
 
       <p className="text-xs font-mono text-zinc-500">
-        比较已加载应用的原生 JSON 配置与根据当前设置实时编译的候选配置。敏感凭据已在服务端脱敏；大配置仅展示开头片段，可下载完整脱敏内容供审阅。
+        比较已应用的 JSON 配置与根据当前设置编译的候选配置。差异和原文预览均已在服务端脱敏。
       </p>
 
       {patch && (
@@ -228,7 +230,6 @@ export default function Configuration() {
         )}
       </div>
 
-      {/* Diff 双栏代码编辑器视窗 */}
       {diff && (
         <div className="space-y-3 font-mono text-xs">
           <div className="flex items-center gap-2 text-zinc-400">
@@ -236,24 +237,21 @@ export default function Configuration() {
             <span>{diff.changed ? 'DIFF STATUS: 存在未应用的改动 (PENDING CHANGES)' : 'DIFF STATUS: 候选配置与当前一致 (IN SYNC)'}</span>
           </div>
 
-          <div className="grid xl:grid-cols-2 gap-4">
-            {([
-              { title: 'RUNNING // 当前已生效配置', content: diff.current, badge: 'ACTIVE', source: 'current' as const, info: diff.current_info },
-              { title: 'CANDIDATE // 编译后的候选草案', content: diff.candidate, badge: 'CANDIDATE', source: 'candidate' as const, info: diff.candidate_info },
-            ]).map((item) => (
-              <div key={item.title} className="min-w-0 rounded-[4px] border border-white/[0.08] bg-[#07080b] overflow-hidden shadow-sm">
-                <div className="h-9 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between text-xs">
-                  <span className="text-zinc-200 font-semibold">{item.title}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-[2px] bg-white/[0.05] border border-white/[0.08] text-[#ff5722]">
-                    {item.badge}
-                  </span>
-                </div>
-                <div className="p-4 bg-[#050608]">
+          {diff.changed && <ConfigDiffView split={diff.split} />}
+          <details className="rounded border border-zinc-200 bg-white dark:border-white/10 dark:bg-[#0b0c10]">
+            <summary className="cursor-pointer px-3 py-2.5 font-semibold text-zinc-700 dark:text-zinc-300">原文预览与下载</summary>
+            <div className="grid gap-4 border-t border-zinc-200 p-3 dark:border-white/10 xl:grid-cols-2">
+              {([
+                { title: '当前已生效配置', content: diff.current, source: 'current' as const, info: diff.current_info },
+                { title: '候选配置', content: diff.candidate, source: 'candidate' as const, info: diff.candidate_info },
+              ]).map((item) => (
+                <div key={item.source} className="min-w-0 space-y-2 rounded border border-zinc-200 bg-[#050608] p-3 dark:border-white/10">
+                  <h3 className="font-semibold text-zinc-700 dark:text-zinc-200">{item.title}</h3>
                   <ConfigPreview content={item.content} info={item.info} source={item.source} patchDraft={item.source === 'candidate'} />
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </details>
         </div>
       )}
 

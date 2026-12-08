@@ -67,14 +67,24 @@ func TestConfigReviewBoundedResponsesAndCompleteDownloads(t *testing.T) {
 			Changed       bool              `json:"changed"`
 			CurrentInfo   configPreviewInfo `json:"current_info"`
 			CandidateInfo configPreviewInfo `json:"candidate_info"`
+			Split         configSplitDiff   `json:"split"`
 		} `json:"data"`
 	}
-	w := request(s, "GET", "/api/config/diff?view=preview", nil, cookie, "")
+	const splitURL = "/api/config/diff?view=preview&split=1"
+	if w := request(s, "GET", splitURL, nil, nil, ""); w.Code != 401 {
+		t.Fatal("configuration diff bypassed authentication")
+	}
+	w := request(s, "GET", splitURL, nil, cookie, "")
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &diff) != nil {
 		t.Fatalf("preview failed: %d", w.Code)
 	}
 	if !diff.Data.Changed || diff.Data.Current != diff.Data.Candidate || !diff.Data.CurrentInfo.Truncated || !diff.Data.CandidateInfo.Truncated || len(diff.Data.Current) > configPreviewMaxBytes || len(diff.Data.Candidate) > configPreviewMaxBytes || diff.Data.CurrentInfo.Hash == diff.Data.CandidateInfo.Hash {
 		t.Fatal("preview changed diff semantics or lost its bound")
+	}
+	if split := diff.Data.Split; split.Unavailable != "" || split.Truncated || split.Added == 0 || split.Added != split.Removed ||
+		!strings.Contains(w.Body.String(), "changed-at-end.example.test") || strings.Contains(w.Body.String(), settings.ClashAPISecret) ||
+		w.Header().Get("Cache-Control") != "no-store" || w.Body.Len() > 50_000 {
+		t.Fatal("expected bounded, uncached, redacted difference beyond the preview")
 	}
 	var versions struct {
 		Data []struct {
