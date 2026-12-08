@@ -110,7 +110,15 @@ func TestAgentDownloadServesSelfAndVerifiedReleaseCache(t *testing.T) {
 		}
 	}))
 	defer release.Close()
-	s.agentClients = newAgentClientCache(s.store.GetDataDir(), self, "0.0.1", func() string { return "" })
+	dataDir := s.store.GetDataDir()
+	legacyDir := filepath.Join(dataDir, "agent", "clients", "v0.0.1")
+	if err := os.MkdirAll(legacyDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, other), []byte("upstream-binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	s.agentClients = newAgentClientCache(dataDir, self, "0.0.1", func() string { return "" })
 	s.agentClients.release = release.URL
 	for range 2 {
 		w := publicGet(s, "http://192.168.50.142:9090/agent/download/"+other)
@@ -151,8 +159,8 @@ func TestAgentDownloadRejectsMismatchedReleaseAndBacksOff(t *testing.T) {
 	if w.Code != 502 || !strings.Contains(w.Body.String(), "SHA-256") {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if files, _ := filepath.Glob(filepath.Join(s.store.GetDataDir(), "agent", "clients", "*", "*")); len(files) != 0 {
-		t.Fatal("unverified client cached", files)
+	if files, err := os.ReadDir(s.agentClients.dir); !os.IsNotExist(err) && (err != nil || len(files) != 0) {
+		t.Fatal("unexpected cache contents", files, err)
 	}
 	before := hits.Load()
 	if w := publicGet(s, "http://192.168.50.142:9090/agent/download/"+other); w.Code != 502 || hits.Load() != before {

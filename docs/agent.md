@@ -60,7 +60,9 @@ curl -fsSL 'http://192.168.50.142:9090/agent/setup.sh' | sh
 2. 把 Skill 安装到已存在的 `~/.claude/skills` 和 `~/.codex/skills`（都不存在时装到 Claude Code）；
 3. 运行 `sbm ctl connect`，提示粘贴第 1 步的令牌。输入不显示；CLI 验证令牌和 API 版本成功后才保存连接。
 
-下载不经过 Agent 电脑访问 GitHub：Agent 电脑与服务器平台相同时，管理器直接提供自身的二进制；平台不同时（例如 Linux 服务器、Mac Agent），管理器按自身版本从 GitHub Releases 下载一次（使用设置中的 GitHub 加速地址），按 `SHA256SUMS` 校验后缓存在数据目录的 `agent/clients/v<版本>/`，之后局域网内直接提供。服务器无法访问 GitHub 时，可把对应的 `sbm-<系统>-<架构>` 文件手动放进该目录。`/agent/setup.sh` 与 `/agent/download/` 不需要登录（内容都是公开文件），仍受来源网段限制。
+Agent 电脑与服务器平台相同时，管理器直接提供自身的二进制。平台不同时（例如 Linux 服务器、Mac Agent），管理器按自身版本从本仓库下载，使用设置中的 GitHub 加速地址，并按 `SHA256SUMS` 校验后缓存到数据目录的 `agent/clients/mom02o3/sing-box-manager-gui/v<版本>/`。从上游迁移后，管理器会为本仓库重新下载所需的跨平台客户端。服务器无法访问 GitHub 时，可从相同版本的发布中下载对应的 `sbm-<系统>-<架构>`，手动放进新缓存目录。下载地址见[本仓库的 Releases](https://github.com/mom02o3/sing-box-manager-gui/releases)。
+
+无论使用哪个平台，Agent 电脑都向管理器下载。`/agent/setup.sh` 与 `/agent/download/` 提供公开文件，访问时受来源网段限制。
 
 管理器使用自签 HTTPS 时，页面生成的命令带 `--pinnedpubkey`，curl 只接受这台管理器的证书公钥，后续连接也自动固定证书指纹，不需要自己查找指纹。
 

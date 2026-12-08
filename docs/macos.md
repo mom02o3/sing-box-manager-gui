@@ -14,7 +14,7 @@ Mac mini 的硬件可以承载两种部署：原生 macOS 运行单机代理，�
 
 适合 Mac mini 继续运行下载、文件服务等应用，其他设备显式设置代理的场景。
 
-1. Apple Silicon 使用 `sbm-darwin-arm64`，Intel 使用 `sbm-darwin-amd64`。每个实例使用独立数据目录，例如 `./sbm-darwin-arm64 -data "$HOME/.singbox-manager"`。首次登录流程见[部署说明](deployment-modes.md#首次登录及监听)。
+1. 从本仓库的 [Releases](https://github.com/mom02o3/sing-box-manager-gui/releases) 下载二进制，Apple Silicon 使用 `sbm-darwin-arm64`，Intel 使用 `sbm-darwin-amd64`。在下载目录执行 `chmod +x sbm-darwin-arm64`，再用 `./sbm-darwin-arm64 -data "$HOME/.singbox-manager"` 启动。Intel Mac 将命令中的文件名换成 `sbm-darwin-amd64`。每个实例使用独立数据目录。首次登录流程见[部署说明](deployment-modes.md#首次登录及监听)。
 2. 保持部署角色为单机 `desktop`。默认启用 TUN；仅需 HTTP/SOCKS 时，先关闭 TUN，再应用配置或启动内核。开启“允许局域网访问”，设置空闲 mixed 端口（默认 `2080`）。
 3. 安装对应架构的 sing-box 内核，添加订阅或节点，检查并应用配置。客户端将 HTTP、HTTPS 或 SOCKS5 代理指向 Mac mini 的 LAN 地址和 mixed 端口。应用是否遵循 macOS 系统代理取决于应用本身；Telegram 等应用可配置自己的 SOCKS5 代理。
 4. macOS 防火墙须允许受信 LAN 客户端连接 mixed 端口。该入口监听所有 IPv4 接口，当前不提供代理入口认证；不要通过公网端口转发暴露它。

@@ -18,16 +18,17 @@ import (
 )
 
 const (
-	agentClientRelease = "https://github.com/williamnie/sing-box-manager-gui/releases/download"
-	agentClientMaxSize = 200 << 20
-	agentClientRetry   = time.Minute
+	managerReleaseRepository  = "mom02o3/sing-box-manager-gui"
+	managerReleaseDownloadURL = "https://github.com/" + managerReleaseRepository + "/releases/download"
+	agentClientMaxSize        = 200 << 20
+	agentClientRetry          = time.Minute
 )
 
 // 只提供发布流程实际产出的客户端，名称同时作为缓存文件名。
 var agentClientAssets = map[string]bool{"sbm-linux-amd64": true, "sbm-linux-arm64": true, "sbm-darwin-amd64": true, "sbm-darwin-arm64": true}
 
 // agentClientCache 让 Agent 电脑从局域网获取与管理器同版本的 sbm：
-// 同平台直接提供管理器自身的二进制；其他平台由管理器下载一次发布文件，按 SHA256SUMS 校验后缓存。
+// 同平台直接提供管理器自身的二进制，其他平台的发布文件按 SHA256SUMS 校验，并按仓库和版本缓存。
 type agentClientCache struct {
 	mu       sync.Mutex
 	dir      string
@@ -45,11 +46,12 @@ type agentClientFailure struct {
 }
 
 func newAgentClientCache(dataDir, self, version string, proxy func() string) *agentClientCache {
+	version = strings.TrimPrefix(version, "v")
 	return &agentClientCache{
-		dir:      filepath.Join(dataDir, "agent", "clients", "v"+strings.TrimPrefix(version, "v")),
+		dir:      filepath.Join(dataDir, "agent", "clients", managerReleaseRepository, "v"+version),
 		self:     self,
-		version:  strings.TrimPrefix(version, "v"),
-		release:  agentClientRelease,
+		version:  version,
+		release:  managerReleaseDownloadURL,
 		proxy:    proxy,
 		client:   &http.Client{Timeout: 5 * time.Minute},
 		failures: map[string]agentClientFailure{},

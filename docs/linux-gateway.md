@@ -34,9 +34,17 @@ Docker bridge 不应被当成独立物理终端；sing-box 自动重定向处理
 
 在独立 Linux 主机准备 `iproute2`（`ip`、`ss`）、`nftables`、`procps`（`sysctl`）、systemd；可选 DHCP 另外安装发行版维护的 dnsmasq。不要为安装项目停用已有 DHCP。
 
-在源码仓库构建，示例适用于 Linux amd64；其他架构更改 `GOARCH`：
+从本仓库的同一个 [Release](https://github.com/mom02o3/sing-box-manager-gui/releases) 下载 `sbm-linux-amd64`、`sbm-gateway-linux-amd64` 和 `install-gateway.sh` 到同一目录。ARM64 设备将两个文件名中的 `amd64` 换成 `arm64`。在下载目录执行：
 
 ```sh
+chmod +x sbm-linux-amd64 sbm-gateway-linux-amd64
+sudo bash ./install-gateway.sh "$PWD/sbm-linux-amd64" "$PWD/sbm-gateway-linux-amd64" --install
+```
+
+也可以从源码构建。在 [README](../README.md#从源码构建) 所示仓库目录执行，ARM64 设备将 `GOARCH` 改为 `arm64`：
+
+```sh
+./build.sh frontend
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/sbm ./cmd/sbm
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/sbm-gateway ./cmd/sbm-gateway
 sudo ./scripts/install-gateway.sh /tmp/sbm /tmp/sbm-gateway --install

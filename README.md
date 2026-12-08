@@ -173,14 +173,22 @@ Captured from the current source on September 30, 2026, using the dark theme at 
 
 #### Pre-built Binaries
 
-Download from [Releases](https://github.com/williamnie/sing-box-manager-gui/releases) page.
+Choose `sbm-<os>-<arch>` from this repository’s [Releases](https://github.com/mom02o3/sing-box-manager-gui/releases). Use `linux` or `darwin` for the OS, and `amd64` or `arm64` for the architecture. For example, on Linux x86-64:
+
+```bash
+curl -fL https://github.com/mom02o3/sing-box-manager-gui/releases/latest/download/sbm-linux-amd64 -o sbm && chmod +x sbm
+```
+
+For Linux gateway mode, follow the [gateway installation guide](docs/linux-gateway.md#初始化). If there is no release yet, build from source.
+
+To switch an existing upstream installation, install a build from this repository once and keep the same data directory. The new binary checks this repository for updates.
 
 #### Build from Source
 
 ```bash
 # Clone the repository
-git clone https://github.com/williamnie/sing-box-manager-gui.git
-cd singbox-manager
+git clone https://github.com/mom02o3/sing-box-manager-gui.git
+cd sing-box-manager-gui
 
 # Build for all platforms
 ./build.sh all
@@ -481,14 +489,22 @@ MIT License
 
 #### 预编译二进制文件
 
-从 [Releases](https://github.com/williamnie/sing-box-manager-gui/releases) 页面下载。
+从本仓库的 [Releases](https://github.com/mom02o3/sing-box-manager-gui/releases) 下载 `sbm-<系统>-<架构>`。系统选 `linux` 或 `darwin`，架构选 `amd64` 或 `arm64`。例如 Linux x86-64：
+
+```bash
+curl -fL https://github.com/mom02o3/sing-box-manager-gui/releases/latest/download/sbm-linux-amd64 -o sbm && chmod +x sbm
+```
+
+Linux 网关模式按[网关初始化说明](docs/linux-gateway.md#初始化)安装。首个 Release 发布前可从源码构建。
+
+从上游版本迁移时，先手动安装一次本仓库的构建，继续使用原数据目录。新二进制会在本仓库检查更新。
 
 #### 从源码构建
 
 ```bash
 # 克隆仓库
-git clone https://github.com/williamnie/sing-box-manager-gui.git
-cd singbox-manager
+git clone https://github.com/mom02o3/sing-box-manager-gui.git
+cd sing-box-manager-gui
 
 # 构建所有平台
 ./build.sh all

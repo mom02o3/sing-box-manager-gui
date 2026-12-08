@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	selfUpdateLatestAPI = "https://api.github.com/repos/williamnie/sing-box-manager-gui/releases/latest"
+	selfUpdateLatestAPI = "https://api.github.com/repos/" + managerReleaseRepository + "/releases/latest"
 	selfUpdateInterval  = 12 * time.Hour
 	selfUpdateFirstWait = time.Minute
 	selfUpdateNotesMax  = 8 << 10
@@ -55,7 +55,7 @@ func newSelfUpdater(version string) *selfUpdater {
 		current:   strings.TrimPrefix(version, "v"),
 		client:    &http.Client{Timeout: 5 * time.Minute},
 		latestAPI: selfUpdateLatestAPI,
-		release:   agentClientRelease,
+		release:   managerReleaseDownloadURL,
 	}
 }
 
