@@ -171,6 +171,15 @@ Captured from the current source on September 30, 2026, using the dark theme at 
 
 ### Installation
 
+#### Standalone Installer
+
+The installer supports Linux and macOS on amd64 and arm64. It verifies the latest release binary with `SHA256SUMS` and installs it to `~/.local/bin/sbm`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mom02o3/sing-box-manager-gui/main/scripts/install.sh | sh
+~/.local/bin/sbm
+```
+
 #### Pre-built Binaries
 
 Choose `sbm-<os>-<arch>` from this repository’s [Releases](https://github.com/mom02o3/sing-box-manager-gui/releases). Use `linux` or `darwin` for the OS, and `amd64` or `arm64` for the architecture. For example, on Linux x86-64:
@@ -486,6 +495,15 @@ MIT License
 ![连接（内核未启动）](docs/screenshots/connections.png)
 
 ### 安装
+
+#### 单机一键安装
+
+脚本支持 Linux 和 macOS 的 amd64、arm64 架构，按 `SHA256SUMS` 校验最新正式版二进制并安装到 `~/.local/bin/sbm`。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mom02o3/sing-box-manager-gui/main/scripts/install.sh | sh
+~/.local/bin/sbm
+```
 
 #### 预编译二进制文件
 
