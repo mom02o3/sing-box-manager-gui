@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -297,11 +298,19 @@ func (b *ConfigBuilder) buildLog() *LogConfig {
 	}
 }
 
-// ParseSystemHosts 解析系统 /etc/hosts 文件
+// ParseSystemHosts 解析系统 hosts 文件。
 func ParseSystemHosts() map[string][]string {
 	hosts := make(map[string][]string)
 
-	data, err := os.ReadFile("/etc/hosts")
+	path := "/etc/hosts"
+	if runtime.GOOS == "windows" {
+		root := os.Getenv("SystemRoot")
+		if !filepath.IsAbs(root) {
+			return hosts
+		}
+		path = filepath.Join(root, "System32", "drivers", "etc", "hosts")
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return hosts
 	}

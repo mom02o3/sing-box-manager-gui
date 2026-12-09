@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/api"
 	"github.com/xiaobei/singbox-manager/internal/ctl"
 	"github.com/xiaobei/singbox-manager/internal/daemon"
+	"github.com/xiaobei/singbox-manager/internal/kernel"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
@@ -33,7 +35,11 @@ var (
 
 func init() {
 	homeDir, _ := os.UserHomeDir()
-	flag.StringVar(&dataDir, "data", filepath.Join(homeDir, ".singbox-manager"), "数据目录")
+	defaultDataDir := filepath.Join(homeDir, ".singbox-manager")
+	if runtime.GOOS == "windows" && filepath.IsAbs(os.Getenv("LOCALAPPDATA")) {
+		defaultDataDir = filepath.Join(os.Getenv("LOCALAPPDATA"), "singbox-manager")
+	}
+	flag.StringVar(&dataDir, "data", defaultDataDir, "数据目录")
 	flag.IntVar(&port, "port", 9090, "Web 服务端口")
 	flag.StringVar(&listenHost, "listen", "127.0.0.1", "Web 监听 IP（非回环地址默认要求 TLS）")
 	flag.StringVar(&tlsCert, "tls-cert", "", "管理服务 TLS 证书路径")
@@ -132,7 +138,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("初始化存储失败: %w", err)
 	}
-	processManager := daemon.NewProcessManager(filepath.Join(dataDir, "bin", "sing-box"), filepath.Join(dataDir, "generated", "config.json"), dataDir)
+	processManager := daemon.NewProcessManager(kernel.BinaryPath(dataDir), filepath.Join(dataDir, "generated", "config.json"), dataDir)
 	launchdManager, err := daemon.NewLaunchdManager()
 	if err != nil {
 		logger.Printf("launchd 管理不可用: %v", err)

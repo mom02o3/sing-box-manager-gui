@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -148,10 +147,7 @@ func (m *Manager) extractTarGz(archivePath, destDir string) (string, error) {
 	tr := tar.NewReader(gzr)
 
 	var binaryPath string
-	binaryName := "sing-box"
-	if runtime.GOOS == "windows" {
-		binaryName = "sing-box.exe"
-	}
+	name := binaryName()
 
 	for {
 		header, err := tr.Next()
@@ -163,8 +159,8 @@ func (m *Manager) extractTarGz(archivePath, destDir string) (string, error) {
 		}
 
 		// 只提取 sing-box 二进制文件
-		if header.Typeflag == tar.TypeReg && filepath.Base(header.Name) == binaryName {
-			binaryPath = filepath.Join(destDir, binaryName)
+		if header.Typeflag == tar.TypeReg && filepath.Base(header.Name) == name {
+			binaryPath = filepath.Join(destDir, name)
 			outFile, err := os.Create(binaryPath)
 			if err != nil {
 				return "", err
@@ -180,7 +176,7 @@ func (m *Manager) extractTarGz(archivePath, destDir string) (string, error) {
 	}
 
 	if binaryPath == "" {
-		return "", fmt.Errorf("未在压缩包中找到 %s", binaryName)
+		return "", fmt.Errorf("未在压缩包中找到 %s", name)
 	}
 
 	return binaryPath, nil
@@ -195,19 +191,16 @@ func (m *Manager) extractZip(archivePath, destDir string) (string, error) {
 	defer r.Close()
 
 	var binaryPath string
-	binaryName := "sing-box"
-	if runtime.GOOS == "windows" {
-		binaryName = "sing-box.exe"
-	}
+	name := binaryName()
 
 	for _, f := range r.File {
-		if filepath.Base(f.Name) == binaryName && !f.FileInfo().IsDir() {
+		if filepath.Base(f.Name) == name && f.FileInfo().Mode().IsRegular() {
 			rc, err := f.Open()
 			if err != nil {
 				return "", err
 			}
 
-			binaryPath = filepath.Join(destDir, binaryName)
+			binaryPath = filepath.Join(destDir, name)
 			outFile, err := os.Create(binaryPath)
 			if err != nil {
 				rc.Close()
@@ -227,7 +220,7 @@ func (m *Manager) extractZip(archivePath, destDir string) (string, error) {
 	}
 
 	if binaryPath == "" {
-		return "", fmt.Errorf("未在压缩包中找到 %s", binaryName)
+		return "", fmt.Errorf("未在压缩包中找到 %s", name)
 	}
 
 	return binaryPath, nil

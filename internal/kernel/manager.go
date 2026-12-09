@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -69,13 +68,9 @@ func (m *Manager) SetInstallHook(hook func(candidate string) error) {
 
 // NewManager 创建内核管理器
 func NewManager(dataDir string, getSettings func() *storage.Settings) *Manager {
-	// 计算 sing-box 二进制文件的绝对路径
-	// dataDir 通常是 ~/.singbox-manager，我们把 sing-box 放在 dataDir/bin/sing-box
-	binPath := filepath.Join(dataDir, "bin", "sing-box")
-
 	return &Manager{
 		dataDir:     dataDir,
-		binPath:     binPath,
+		binPath:     BinaryPath(dataDir),
 		getSettings: getSettings,
 		progress: &DownloadProgress{
 			Status:  "idle",
@@ -84,8 +79,17 @@ func NewManager(dataDir string, getSettings func() *storage.Settings) *Manager {
 	}
 }
 
+func BinaryPath(dataDir string) string { return filepath.Join(dataDir, "bin", binaryName()) }
+
+func binaryName() string {
+	if runtime.GOOS == "windows" {
+		return "sing-box.exe"
+	}
+	return "sing-box"
+}
+
 // GetInfo 获取内核信息
-func (m *Manager) GetInfo() *KernelInfo {
+func (m *Manager) GetInfo(readVersion func() (string, error)) *KernelInfo {
 	info := &KernelInfo{
 		Path: m.binPath,
 		OS:   runtime.GOOS,
@@ -101,9 +105,9 @@ func (m *Manager) GetInfo() *KernelInfo {
 	info.Installed = true
 
 	// 获取版本
-	version, err := m.getVersion(m.binPath)
+	version, err := readVersion()
 	if err == nil {
-		info.Version = version
+		info.Version = versionLine(version)
 	}
 
 	return info
@@ -114,28 +118,15 @@ func (m *Manager) GetBinPath() string {
 	return m.binPath
 }
 
-// getVersion 获取 sing-box 版本
-func (m *Manager) getVersion(singboxPath string) (string, error) {
-	cmd := exec.Command(singboxPath, "version")
-	output, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-
-	// 解析版本号，输出格式通常是: sing-box version 1.x.x
-	lines := strings.Split(string(output), "\n")
-	if len(lines) > 0 {
-		parts := strings.Fields(lines[0])
-		for i, part := range parts {
-			if part == "version" && i+1 < len(parts) {
-				return parts[i+1], nil
-			}
+func versionLine(output string) string {
+	line, _, _ := strings.Cut(output, "\n")
+	parts := strings.Fields(line)
+	for i, part := range parts {
+		if part == "version" && i+1 < len(parts) {
+			return parts[i+1]
 		}
-		// 如果没有找到 "version" 关键字，尝试返回第一行
-		return strings.TrimSpace(lines[0]), nil
 	}
-
-	return "", fmt.Errorf("无法解析版本号")
+	return strings.TrimSpace(line)
 }
 
 // FetchReleases 获取 GitHub releases 列表

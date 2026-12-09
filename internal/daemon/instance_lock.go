@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package daemon
 
 import (
@@ -8,8 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 // InstanceLock 持有操作系统文件锁；崩溃退出后内核自动释放，禁止删除锁文件。
@@ -20,12 +19,12 @@ type InstanceLock struct {
 }
 
 func AcquireInstanceLock(dataDir string) (*InstanceLock, error) {
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	dataDir = absolutePath(dataDir)
+	if err := fileutil.PrivateDir(dataDir); err != nil {
 		return nil, err
 	}
-	dataDir = absolutePath(dataDir)
 	path := filepath.Join(dataDir, "manager.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, err := openLockFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("打开管理器实例锁失败: %w", err)
 	}
@@ -37,7 +36,7 @@ func AcquireInstanceLock(dataDir string) (*InstanceLock, error) {
 	if !info.Mode().IsRegular() {
 		return fail(fmt.Errorf("实例锁不是普通文件"))
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := tryLock(f); err != nil {
 		return fail(fmt.Errorf("此数据目录已有管理器运行，无法获得实例锁: %w", err))
 	}
 	if err := f.Chmod(0600); err != nil {

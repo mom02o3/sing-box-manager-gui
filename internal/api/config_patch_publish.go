@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
@@ -63,7 +64,7 @@ func (s *Server) applyConfigPatch(raw []byte, old, next storage.ConfigPatch) (st
 			}
 		}
 	}()
-	if err := syncDir(s.store.GetDataDir()); err != nil {
+	if err := fileutil.SyncDir(s.store.GetDataDir()); err != nil {
 		return http.StatusInternalServerError, fmt.Errorf("同步补丁发布恢复点失败: %w", err)
 	}
 	if err := s.processManager.ApplyConfig(raw); err != nil {
@@ -134,13 +135,13 @@ func (s *Server) recoverConfigPatchPublication() error {
 
 func (s *Server) finishConfigPatchPublication() error {
 	// 先同步 data.json 的提交状态，再删除恢复点。
-	if err := syncDir(s.store.GetDataDir()); err != nil {
+	if err := fileutil.SyncDir(s.store.GetDataDir()); err != nil {
 		return err
 	}
 	if err := os.Remove(s.configPatchPublicationPath()); err != nil {
 		return err
 	}
-	return syncDir(s.store.GetDataDir())
+	return fileutil.SyncDir(s.store.GetDataDir())
 }
 
 func (s *Server) restoreConfigPatchPublication(point configPatchPublication, isPrevious bool) error {
@@ -169,7 +170,7 @@ func (s *Server) restoreConfigPatchPublication(point configPatchPublication, isP
 			if err := os.Remove(path); err != nil {
 				return err
 			}
-			if err := syncDir(filepath.Dir(path)); err != nil {
+			if err := fileutil.SyncDir(filepath.Dir(path)); err != nil {
 				return err
 			}
 		}

@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 func TestInstanceLockRejectsSameDataDirAndReleases(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "private")
 	first, err := AcquireInstanceLock(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -17,9 +19,8 @@ func TestInstanceLockRejectsSameDataDirAndReleases(t *testing.T) {
 		second.Close()
 		t.Fatal("second manager acquired same data directory")
 	}
-	info, err := os.Stat(filepath.Join(dir, "manager.lock"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("lock record is not private")
+	if err := fileutil.CheckPrivateFile(filepath.Join(dir, "manager.lock")); err != nil {
+		t.Fatalf("lock record is not private: %v", err)
 	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)

@@ -1,11 +1,64 @@
 package logger
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLogRotationReusesBackupWhileReaderIsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "singbox.log")
+	appendLog(t, path+".2", "retired\n")
+	appendLog(t, path+".1", "previous\n")
+	appendLog(t, path, "active\n")
+	reader, err := openLogFile(path+".2", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	log, err := NewLogger(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	log.maxSize = 8
+	log.maxBackups = 2
+	log.WriteRaw("next")
+	if got, err := io.ReadAll(reader); err != nil || string(got) != "retired\n" {
+		t.Fatalf("open handle lost the retired log: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(path + ".2"); err != nil || string(got) != "previous\n" {
+		t.Fatalf("backup slot was not reused: %q, %v", got, err)
+	}
+}
+
+func TestLogRotationKeepsWritingWhenABackupIsBlocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "singbox.log")
+	if err := os.Mkdir(path+".2", 0700); err != nil {
+		t.Fatal(err)
+	}
+	appendLog(t, filepath.Join(path+".2", "keep"), "occupied\n")
+	appendLog(t, path+".1", "previous\n")
+	appendLog(t, path, "active\n")
+
+	log, err := NewLogger(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	log.maxSize = 8
+	log.maxBackups = 2
+	log.WriteRaw("next")
+	if got, err := os.ReadFile(path + ".1"); err != nil || string(got) != "previous\n" {
+		t.Fatalf("newer backup changed after failed rotation: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "active\nnext\n" {
+		t.Fatalf("appending stopped after failed rotation: %q, %v", got, err)
+	}
+}
 
 func appendLog(t *testing.T, path, value string) {
 	t.Helper()

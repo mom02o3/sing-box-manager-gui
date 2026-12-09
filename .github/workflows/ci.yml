@@ -38,3 +38,59 @@ jobs:
       - name: Build backend
         run: |
           CGO_ENABLED=0 go build -o sbm ./cmd/sbm/
+
+  windows:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.10'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build frontend
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Test Windows lifecycle, storage and log rotation
+        run: |
+          go test ./internal/daemon -run '^(TestWindows.*|TestInstanceLockRejectsSameDataDirAndReleases|TestManagedProcessPathsWithSpaces|TestManagerExitKeepsKernelAndDetachedRedactedLogging|TestApplyStoppedIsAtomicPrivateAndDoesNotStart|TestApplyRollsBackFailedStartupAndRestartsOldConfig)$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./cmd/sbm ./internal/logger
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./internal/api -run '^(TestAPIsRequireLoginAndSetupIsSingleUse|TestFreshInstallCanSaveDesktopProxySettings|TestChangePasswordRevokesSessionsAndSurvivesRestart|TestConfigPatchDraftPublishAndRemoval|TestAgentChangesetLifecycleAndAudit|TestAgentStartupRecoveryBeforeServing)$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./internal/kernel -run '^TestReplaceBinaryRetainsBackupAndCanRollback$'
+      - name: Build Windows x64 and ARM64
+        run: |
+          go build -o sbm-windows-amd64.exe ./cmd/sbm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOARCH = 'arm64'
+          go build -o sbm-windows-arm64.exe ./cmd/sbm
+      - name: Smoke test the Windows manager
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP "sbm smoke data"
+          $manager = Start-Process -FilePath .\sbm-windows-amd64.exe -ArgumentList "-data `"$data`"" -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if ($manager.HasExited) { throw "Manager exited with code $($manager.ExitCode)" }
+              try {
+                $response = Invoke-WebRequest -Uri "http://127.0.0.1:9090/" -TimeoutSec 2
+                if ($response.StatusCode -eq 200 -and (Test-Path (Join-Path $data 'setup-token'))) { return }
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            throw "Manager did not serve the initial setup page"
+          } finally {
+            if (-not $manager.HasExited) { Stop-Process -Id $manager.Id }
+          }

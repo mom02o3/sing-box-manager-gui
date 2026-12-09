@@ -70,7 +70,7 @@ func NewLogger(filePath string, prefix string) (*Logger, error) {
 
 // openFile 打开或创建日志文件
 func (l *Logger) openFile() error {
-	file, err := os.OpenFile(l.filePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	file, err := openLogFile(l.filePath, true)
 	if err != nil {
 		return fmt.Errorf("打开日志文件失败: %w", err)
 	}
@@ -92,24 +92,33 @@ func (l *Logger) openFile() error {
 func (l *Logger) rotate() error {
 	if l.file != nil {
 		l.file.Close()
+		l.file = nil
 	}
+	if err := l.shiftLogBackups(); err != nil {
+		fmt.Fprintf(os.Stderr, "日志轮转失败: %v\n", err)
+	}
+	// A blocked rename must not stop new lines from being appended.
+	return l.openFile()
+}
 
+func (l *Logger) shiftLogBackups() error {
 	// 删除最旧的备份
 	oldestBackup := fmt.Sprintf("%s.%d", l.filePath, l.maxBackups)
-	os.Remove(oldestBackup)
+	if err := removeLogBackup(oldestBackup); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 
 	// 移动现有备份
 	for i := l.maxBackups - 1; i >= 1; i-- {
 		oldPath := fmt.Sprintf("%s.%d", l.filePath, i)
 		newPath := fmt.Sprintf("%s.%d", l.filePath, i+1)
-		os.Rename(oldPath, newPath)
+		if err := os.Rename(oldPath, newPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 
 	// 移动当前日志到 .1
-	os.Rename(l.filePath, l.filePath+".1")
-
-	// 创建新文件
-	return l.openFile()
+	return os.Rename(l.filePath, l.filePath+".1")
 }
 
 // Write 实现 io.Writer 接口
@@ -118,6 +127,11 @@ func (l *Logger) Write(p []byte) (n int, err error) {
 	defer l.mu.Unlock()
 
 	// 检查是否需要轮转
+	if l.file == nil {
+		if err := l.openFile(); err != nil {
+			return 0, err
+		}
+	}
 	if l.currentSize+int64(len(p)) > l.maxSize {
 		if err := l.rotate(); err != nil {
 			return 0, err
@@ -158,21 +172,9 @@ func (l *Logger) Println(v ...interface{}) {
 // WriteRaw 写入原始日志行（不添加时间戳，用于 sing-box 输出）
 // 只写入文件，不输出到控制台，避免和程序日志混在一起
 func (l *Logger) WriteRaw(line string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	data := Redact(line) + "\n"
-
-	// 检查是否需要轮转
-	if l.currentSize+int64(len(data)) > l.maxSize {
-		if err := l.rotate(); err != nil {
-			fmt.Fprintf(os.Stderr, "日志轮转失败: %v\n", err)
-			return
-		}
+	if _, err := l.Write([]byte(Redact(line) + "\n")); err != nil {
+		fmt.Fprintf(os.Stderr, "写入日志失败: %v\n", err)
 	}
-
-	n, _ := l.file.Write([]byte(data))
-	l.currentSize += int64(n)
 }
 
 // Close 关闭日志文件
@@ -200,7 +202,7 @@ func ReadTail(path string, n int) ([]string, error) {
 	if n < 1 {
 		return []string{}, nil
 	}
-	file, err := os.Open(path)
+	file, err := openLogFile(path, false)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []string{}, nil

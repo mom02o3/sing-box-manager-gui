@@ -6,12 +6,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -222,20 +219,13 @@ func (s *Server) installBlocked() string {
 	if s.store.GetSettings().DeploymentRole == "gateway" {
 		return "网关模式的管理器由系统安装器部署，请使用 install-gateway.sh 升级"
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		return "当前系统不支持在线更新"
-	}
 	if !agentClientAssets[selfUpdateAsset()] {
-		return "发布文件不包含当前平台 " + runtime.GOOS + "/" + runtime.GOARCH
+		return "发布文件不包含 " + selfUpdateAsset()
 	}
-	dir := filepath.Dir(s.sbmPath)
-	if err := syscall.Access(dir, 2); err != nil { // W_OK
-		return "当前用户无权写入 " + dir + "，请手动下载替换"
-	}
-	return ""
+	return platformUpdateBlock(s.sbmPath)
 }
 
-func selfUpdateAsset() string { return "sbm-" + runtime.GOOS + "-" + runtime.GOARCH }
+func selfUpdateAsset() string { return managerAssetName() }
 
 func (s *Server) updateStatusData() gin.H {
 	u := s.updater

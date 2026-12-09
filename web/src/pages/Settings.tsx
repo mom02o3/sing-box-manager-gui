@@ -406,6 +406,8 @@ export default function Settings() {
     );
   }
 
+  const windows = kernelInfo?.os === 'windows';
+
   return (
     <div className="space-y-6">
       {/* 头部面板 */}
@@ -638,12 +640,14 @@ export default function Settings() {
                     ? formData.gateway?.access_mode === 'dns'
                       ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
                       : '完整网关接管已激活，由系统网络接管流水线统一调度'
-                    : '创建 tun0 虚拟网卡接管操作系统全局 IP 流量'}
+                    : windows
+                      ? 'Windows 单机版使用 HTTP/SOCKS5 混合代理'
+                      : '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'}
                 </p>
               </div>
               <Switch
                 size="sm"
-                isDisabled={formData.deployment_role === 'gateway'}
+                isDisabled={formData.deployment_role === 'gateway' || (windows && !formData.tun_enabled)}
                 isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled}
                 onValueChange={(enabled) => setFormData({ ...formData, tun_enabled: enabled })}
                 classNames={{

@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | macOS | 单机 `desktop` | 原有 mixed、可选 TUN、launchd |
 | Linux | 单机 `desktop` | mixed、可选 TUN、用户级 systemd |
+| Windows | 单机 `desktop` | HTTP / SOCKS5 混合代理，见 [Windows 单机部署](windows.md) |
 | Linux | 家庭接入 `gateway` + `access_mode=dns` | DNS 分流旁路：独立 LAN DNS，限定 FakeIP 目标的 TCP / UDP TProxy；终端默认网关不变 |
 | Linux | 家庭接入 `gateway` + `access_mode=full` | 完整网关接管：独立 LAN DNS、TUN + auto_route + auto_redirect；终端默认网关指向本机 |
 

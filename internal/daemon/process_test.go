@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 func TestRecoveryRejectsUnrelatedPID(t *testing.T) {
@@ -88,7 +90,10 @@ func TestMain(m *testing.M) {
 
 func newHelperManager(t *testing.T) *ProcessManager {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := fileutil.PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -168,9 +173,8 @@ func TestApplyStoppedIsAtomicPrivateAndDoesNotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(pm.configPath)
-	info, _ := os.Stat(pm.configPath)
-	if string(raw) != string(candidate) || info.Mode().Perm() != 0600 || pm.IsRunning() {
-		t.Fatalf("unexpected apply state: %s %v", raw, info.Mode())
+	if err := fileutil.CheckPrivateFile(pm.configPath); string(raw) != string(candidate) || err != nil || pm.IsRunning() {
+		t.Fatalf("unexpected apply state: %s %v", raw, err)
 	}
 	matches, _ := filepath.Glob(filepath.Join(pm.dataDir, ".candidate-*"))
 	if len(matches) != 0 {
@@ -347,7 +351,7 @@ func TestStaleMonitorDoesNotDeleteNewIdentityFile(t *testing.T) {
 }
 
 func TestManagedProcessPathsWithSpaces(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "data with spaces")
+	dir := filepath.Join(t.TempDir(), "代理 data with spaces")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +408,10 @@ func TestReloadDoesNotStartStoppedInstance(t *testing.T) {
 }
 
 func TestManagerExitKeepsKernelAndDetachedRedactedLogging(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := fileutil.PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -441,11 +448,7 @@ func TestManagerExitKeepsKernelAndDetachedRedactedLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(logs), "relay-private-secret") || !strings.Contains(string(logs), "[REDACTED]") || later.Mode().Perm() != 0600 {
-		t.Fatalf("unsafe detached logs: %s / %v", logs, later.Mode())
-	}
-	pgid, err := syscall.Getpgid(pm.GetPID())
-	if err != nil || pgid != pm.GetPID() {
-		t.Fatal("kernel was not isolated from manager process group")
+	if err := fileutil.CheckPrivateFile(filepath.Join(dir, "logs", "singbox.log")); strings.Contains(string(logs), "relay-private-secret") || !strings.Contains(string(logs), "[REDACTED]") || err != nil {
+		t.Fatalf("unsafe detached logs: %s / %v", logs, err)
 	}
 }

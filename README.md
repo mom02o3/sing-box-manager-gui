@@ -10,7 +10,7 @@
 
 ## English
 
-A web-based management panel for [sing-box](https://github.com/SagerNet/sing-box), combining subscriptions, routing rules, live proxy control, connections, logs, and configuration review. Supports standalone macOS / Linux installations and Linux home-network deployments through DNS bypass or full gateway mode.
+A web-based management panel for [sing-box](https://github.com/SagerNet/sing-box), combining subscriptions, routing rules, live proxy control, connections, logs, and configuration review. Supports standalone macOS, Linux, and Windows installations and Linux home-network deployments through DNS bypass or full gateway mode.
 
 ### Features
 
@@ -105,6 +105,7 @@ A web-based management panel for [sing-box](https://github.com/SagerNet/sing-box
 | Mode | Platform | Traffic path and prerequisites |
 |------|----------|--------------------------------|
 | Standalone (`desktop`) | macOS / Linux | Local mixed proxy, optional LAN proxy access, and optional TUN |
+| Standalone (`desktop`) | Windows | HTTP / SOCKS5 mixed proxy |
 | DNS bypass (`gateway`, `access_mode=dns`) | Linux | Router distributes the bypass DNS address and routes the FakeIP subnet to this host; clients keep the main router as their default gateway |
 | Full gateway (`gateway`, `access_mode=full`) | Linux | Clients route through this host; dedicated LAN DNS and TUN handle gateway traffic |
 
@@ -120,6 +121,7 @@ Connection statistics and STUN rules only cover traffic that actually passes thr
 |-------|----------|
 | [Deployment, login, and configuration](docs/deployment-modes.md) | Authentication, HTTPS, device policies, configuration import, validation, and recovery |
 | [Mac mini / macOS deployment](docs/macos.md) | Native HTTP/SOCKS proxy, local TUN, and the Linux gateway boundary |
+| [Windows setup](docs/windows.md) | Portable binaries, first login, and mixed proxy setup |
 | [DNS bypass](docs/dns-bypass.md) | Router DNS / static routes, FakeIP, source identity, and verification |
 | [Linux gateway](docs/linux-gateway.md) | Helper installation, system permissions, conflict checks, DHCP / NAT, and recovery |
 | [Built-in runtime panel](docs/builtin-panel.md) | Proxy switching, connections, traffic, incremental logs, and migration from external dashboards |
@@ -190,6 +192,8 @@ curl -fL https://github.com/mom02o3/sing-box-manager-gui/releases/latest/downloa
 
 For Linux gateway mode, follow the [gateway installation guide](docs/linux-gateway.md#初始化). If there is no release yet, build from source.
 
+On Windows, choose `sbm-windows-amd64.exe` or `sbm-windows-arm64.exe` and run it in PowerShell. See [Windows setup](docs/windows.md).
+
 To switch an existing upstream installation, install a build from this repository once and keep the same data directory. The new binary checks this repository for updates.
 
 #### Build from Source
@@ -213,9 +217,10 @@ cd sing-box-manager-gui
 **Build Options:**
 
 ```bash
-./build.sh all       # Build for all platforms (Linux/macOS x amd64/arm64)
+./build.sh all       # Build for all platforms (Linux/macOS/Windows x amd64/arm64)
 ./build.sh linux     # Build for Linux only
 ./build.sh darwin    # Build for macOS only
+./build.sh windows   # Build for Windows only
 ./build.sh current   # Build for current platform
 ./build.sh frontend  # Build frontend only
 ./build.sh clean     # Clean build directory
@@ -340,7 +345,7 @@ MIT License
 
 ## 中文
 
-一个集订阅、分流规则、代理热切换、连接管理、日志和配置审阅于一体的 [sing-box](https://github.com/SagerNet/sing-box) Web 管理面板。支持 macOS / Linux 单机部署，以及 Linux 家庭网络的 DNS 分流旁路和完整网关接管。
+一个集订阅、分流规则、代理热切换、连接管理、日志和配置审阅于一体的 [sing-box](https://github.com/SagerNet/sing-box) Web 管理面板。支持 macOS、Linux 和 Windows 单机部署，以及 Linux 家庭网络的 DNS 分流旁路和完整网关接管。
 
 ### 功能特性
 
@@ -430,6 +435,7 @@ MIT License
 | 模式 | 平台 | 流量路径与前提 |
 |------|------|----------------|
 | 单机（`desktop`） | macOS / Linux | 本机 mixed 代理，可选局域网代理访问和 TUN |
+| 单机（`desktop`） | Windows | HTTP / SOCKS5 混合代理 |
 | DNS 分流旁路（`gateway`、`access_mode=dns`） | Linux | 主路由下发旁路 DNS，并将 FakeIP 网段路由到本机；终端默认网关保持主路由 |
 | 完整网关接管（`gateway`、`access_mode=full`） | Linux | 终端默认路由经过本机，由独立 LAN DNS 与 TUN 接管网关流量 |
 
@@ -445,6 +451,7 @@ MIT License
 |------|------|
 | [部署、登录与配置管理](docs/deployment-modes.md) | 登录鉴权、HTTPS、设备策略、配置导入、校验与恢复 |
 | [Mac mini / macOS 部署](docs/macos.md) | 原生 HTTP/SOCKS 代理、本机 TUN 与 Linux 家庭网关的边界 |
+| [Windows 单机部署](docs/windows.md) | 便携版下载、首次登录与混合代理配置 |
 | [DNS 分流旁路](docs/dns-bypass.md) | 主路由 DNS / 静态路由、FakeIP、来源识别与验收步骤 |
 | [Linux 网关部署与恢复](docs/linux-gateway.md) | helper 安装、系统权限、冲突检查、DHCP / NAT 与恢复 |
 | [内置运行面板](docs/builtin-panel.md) | 代理热切换、连接、流量、增量日志与外部面板迁移 |
@@ -515,6 +522,8 @@ curl -fL https://github.com/mom02o3/sing-box-manager-gui/releases/latest/downloa
 
 Linux 网关模式按[网关初始化说明](docs/linux-gateway.md#初始化)安装。首个 Release 发布前可从源码构建。
 
+Windows 下载 `sbm-windows-amd64.exe` 或 `sbm-windows-arm64.exe`，在 PowerShell 中运行。首次登录及代理配置见 [Windows 单机部署](docs/windows.md)。
+
 从上游版本迁移时，先手动安装一次本仓库的构建，继续使用原数据目录。新二进制会在本仓库检查更新。
 
 #### 从源码构建
@@ -538,9 +547,10 @@ cd sing-box-manager-gui
 **构建选项：**
 
 ```bash
-./build.sh all       # 构建所有平台（Linux/macOS x amd64/arm64）
+./build.sh all       # 构建所有平台（Linux/macOS/Windows x amd64/arm64）
 ./build.sh linux     # 仅构建 Linux
 ./build.sh darwin    # 仅构建 macOS
+./build.sh windows   # 仅构建 Windows
 ./build.sh current   # 仅构建当前平台
 ./build.sh frontend  # 仅构建前端
 ./build.sh clean     # 清理构建目录

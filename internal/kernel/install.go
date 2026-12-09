@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 // Capabilities 显式区分已支持的能力，生成配置仍须由该版本 check 验证。
@@ -70,13 +72,13 @@ func ReplaceBinary(candidate, target string) (func() error, error) {
 			return nil, fmt.Errorf("备份内核失败: %w", err)
 		}
 		defer os.Remove(old)
-		if err := os.Rename(old, backup); err != nil {
+		if err := fileutil.Rename(old, backup); err != nil {
 			return nil, err
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err := os.Rename(staged, target); err != nil {
+	if err := fileutil.Rename(staged, target); err != nil {
 		return nil, err
 	}
 	rollback := func() error {
@@ -88,12 +90,12 @@ func ReplaceBinary(candidate, target string) (func() error, error) {
 			return err
 		}
 		defer os.Remove(restored)
-		if err := os.Rename(restored, target); err != nil {
+		if err := fileutil.Rename(restored, target); err != nil {
 			return err
 		}
-		return syncDirectory(filepath.Dir(target))
+		return fileutil.SyncDir(filepath.Dir(target))
 	}
-	if err := syncDirectory(filepath.Dir(target)); err != nil {
+	if err := fileutil.SyncDir(filepath.Dir(target)); err != nil {
 		restoreErr := rollback()
 		return nil, fmt.Errorf("持久化内核失败: %v; 恢复结果: %v", err, restoreErr)
 	}
@@ -133,12 +135,4 @@ func copyStaged(source, dir string) (string, error) {
 		return "", err
 	}
 	return path, nil
-}
-func syncDirectory(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }

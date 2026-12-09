@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 )
 
 const (
@@ -70,7 +69,7 @@ func openLogFiles(path string) ([]logFile, error) {
 		if backup > 0 {
 			name = fmt.Sprintf("%s.%d", path, backup)
 		}
-		file, err := os.Open(name)
+		file, err := openLogFile(name, false)
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -88,12 +87,18 @@ func openLogFiles(path string) ([]logFile, error) {
 			}
 			return nil, err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.Mode().IsRegular() {
+		if !info.Mode().IsRegular() {
 			file.Close()
 			continue
 		}
-		id := fmt.Sprintf("%x-%x", stat.Dev, stat.Ino)
+		id, err := logFileID(file, info)
+		if err != nil {
+			file.Close()
+			for _, f := range files {
+				f.file.Close()
+			}
+			return nil, err
+		}
 		if seen[id] {
 			file.Close()
 			continue

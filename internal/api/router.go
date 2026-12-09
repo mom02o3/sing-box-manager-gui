@@ -1609,7 +1609,7 @@ func (s *Server) deleteManualNode(c *gin.Context) {
 // ==================== 内核管理 API ====================
 
 func (s *Server) getKernelInfo(c *gin.Context) {
-	info := s.kernelManager.GetInfo()
+	info := s.kernelManager.GetInfo(s.processManager.Version)
 	c.JSON(http.StatusOK, gin.H{"data": info})
 }
 

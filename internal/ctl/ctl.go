@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 // 退出码：脚本与 Agent 依此分支。
@@ -60,7 +62,7 @@ const usage = `用法: sbm ctl [全局参数] <命令> [参数]
 
 全局参数（也可用环境变量）:
   --server URL          管理器地址，默认使用已保存连接（SBM_SERVER）；非回环地址默认要求 https
-  --token-file PATH     Agent 令牌文件，权限须为 600（SBM_TOKEN_FILE，默认 ~/.config/sbm/token）
+  --token-file PATH     私有 Agent 令牌文件（SBM_TOKEN_FILE，默认位于 sbm 配置目录）
   --ca-file PATH        自签证书的 CA（SBM_CA_FILE）
   --fingerprint HEX     固定服务端证书 SHA-256 指纹（SBM_FINGERPRINT）
   --timeout DURATION    请求超时，默认 60s
@@ -116,11 +118,7 @@ func run(args []string, e env) int {
 	global := flag.NewFlagSet("sbm ctl", flag.ContinueOnError)
 	global.SetOutput(e.stderr)
 	global.Usage = func() { fmt.Fprint(e.stderr, usage) }
-	home, _ := os.UserHomeDir()
-	defaultToken := filepath.Join(home, ".config", "sbm", "token")
-	if xdg := e.getenv("XDG_CONFIG_HOME"); xdg != "" {
-		defaultToken = filepath.Join(xdg, "sbm", "token")
-	}
+	defaultToken := filepath.Join(connectionDir(e), "token")
 	global.StringVar(&opts.server, "server", firstNonEmpty(e.getenv("SBM_SERVER"), "http://127.0.0.1:9090"), "")
 	global.StringVar(&opts.tokenFile, "token-file", firstNonEmpty(e.getenv("SBM_TOKEN_FILE"), defaultToken), "")
 	global.StringVar(&opts.caFile, "ca-file", e.getenv("SBM_CA_FILE"), "")
@@ -237,14 +235,14 @@ func newClient(o options) (*client, error) {
 }
 
 func readTokenFile(path string) (string, error) {
-	info, err := os.Stat(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", fmt.Errorf("找不到令牌文件 %s：在管理界面「设置 → Agent 令牌」创建后保存为该文件并 chmod 600", path)
+		return "", fmt.Errorf("找不到令牌文件 %s，请在「设置 → Agent 令牌」创建: %w", path, err)
 	}
-	if info.Mode().Perm()&0077 != 0 {
-		return "", fmt.Errorf("令牌文件 %s 权限过宽（%04o），请执行 chmod 600", path, info.Mode().Perm())
+	if err := fileutil.CheckPrivateFile(resolved); err != nil {
+		return "", fmt.Errorf("令牌文件 %s 必须仅当前用户可读（Unix 使用 chmod 600，Windows 检查文件 ACL）: %w", path, err)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", fmt.Errorf("读取令牌文件失败")
 	}

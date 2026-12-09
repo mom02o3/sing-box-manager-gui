@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 )
 
 // JSONStore JSON 文件存储实现
@@ -566,5 +568,5 @@ func atomicWrite(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(name, path)
+	return fileutil.Rename(name, path)
 }

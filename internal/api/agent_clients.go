@@ -25,7 +25,19 @@ const (
 )
 
 // 只提供发布流程实际产出的客户端，名称同时作为缓存文件名。
-var agentClientAssets = map[string]bool{"sbm-linux-amd64": true, "sbm-linux-arm64": true, "sbm-darwin-amd64": true, "sbm-darwin-arm64": true}
+var agentClientAssets = map[string]bool{
+	"sbm-linux-amd64": true, "sbm-linux-arm64": true,
+	"sbm-darwin-amd64": true, "sbm-darwin-arm64": true,
+	"sbm-windows-amd64.exe": true, "sbm-windows-arm64.exe": true,
+}
+
+func managerAssetName() string {
+	name := "sbm-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return name
+}
 
 // agentClientCache 让 Agent 电脑从局域网获取与管理器同版本的 sbm：
 // 同平台直接提供管理器自身的二进制，其他平台的发布文件按 SHA256SUMS 校验，并按仓库和版本缓存。
@@ -59,7 +71,7 @@ func newAgentClientCache(dataDir, self, version string, proxy func() string) *ag
 }
 
 func (a *agentClientCache) path(name string) (string, error) {
-	if name == "sbm-"+runtime.GOOS+"-"+runtime.GOARCH {
+	if name == managerAssetName() {
 		return a.self, nil
 	}
 	cached := filepath.Join(a.dir, name)
@@ -175,5 +187,9 @@ func (s *Server) agentDownload(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.FileAttachment(path, "sbm")
+	filename := "sbm"
+	if strings.HasSuffix(name, ".exe") {
+		filename += ".exe"
+	}
+	c.FileAttachment(path, filename)
 }

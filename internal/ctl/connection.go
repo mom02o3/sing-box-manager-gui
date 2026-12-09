@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 	"golang.org/x/term"
 )
 
@@ -23,24 +25,28 @@ type savedConnection struct {
 }
 
 func connectionPath(e env) string {
+	return filepath.Join(connectionDir(e), "connection.json")
+}
+
+func connectionDir(e env) string {
 	root := e.getenv("XDG_CONFIG_HOME")
+	if root == "" && runtime.GOOS == "windows" && filepath.IsAbs(e.getenv("LOCALAPPDATA")) {
+		root = e.getenv("LOCALAPPDATA")
+	}
 	if root == "" {
 		home, _ := os.UserHomeDir()
 		root = filepath.Join(home, ".config")
 	}
-	return filepath.Join(root, "sbm", "connection.json")
+	return filepath.Join(root, "sbm")
 }
 
 func readConnection(path string) (*savedConnection, error) {
-	info, err := os.Lstat(path)
+	err := fileutil.CheckPrivateFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("无法读取已保存连接")
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("连接文件必须是仅当前用户可读的普通文件，请检查 %s 的权限（chmod 600）", path)
+		return nil, fmt.Errorf("连接文件必须是私有普通文件，请检查 %s 的权限: %w", path, err)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -124,7 +130,7 @@ func readConnectionToken(e env) (string, error) {
 
 func saveConnection(path string, saved savedConnection) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := fileutil.PrivateDir(dir); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".connection-*")
@@ -145,15 +151,10 @@ func saveConnection(path string, saved savedConnection) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := fileutil.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	directory, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return fileutil.SyncDir(dir)
 }
 
 func connect(o options, explicit map[string]bool, e env) int {

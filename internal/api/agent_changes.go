@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/parser"
 	"github.com/xiaobei/singbox-manager/internal/storage"
@@ -158,15 +159,6 @@ func (m *agentManager) recoveryPath(id string) string {
 	return filepath.Join(m.dir, id+".recovery.json")
 }
 
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
 // persist 原子替换并同步父目录，崩溃后不会看到半写入的状态。
 func (m *agentManager) persist(cs *changeset) error {
 	if m.persistHook != nil {
@@ -182,7 +174,7 @@ func (m *agentManager) persist(cs *changeset) error {
 	if err := privateWrite(m.path(cs.ID), raw); err != nil {
 		return err
 	}
-	return syncDir(m.dir)
+	return fileutil.SyncDir(m.dir)
 }
 
 func (m *agentManager) writeRecovery(id string, point recoveryPoint) error {
@@ -193,7 +185,7 @@ func (m *agentManager) writeRecovery(id string, point recoveryPoint) error {
 	if err := privateWrite(m.recoveryPath(id), raw); err != nil {
 		return err
 	}
-	return syncDir(m.dir)
+	return fileutil.SyncDir(m.dir)
 }
 
 func (m *agentManager) readRecovery(id string) (*recoveryPoint, error) {
@@ -210,7 +202,7 @@ func (m *agentManager) readRecovery(id string) (*recoveryPoint, error) {
 
 func (m *agentManager) dropRecovery(id string) {
 	_ = os.Remove(m.recoveryPath(id))
-	_ = syncDir(m.dir)
+	_ = fileutil.SyncDir(m.dir)
 }
 
 // prune 先把过期未应用的变更集落为 expired，再只清理终态记录；活动与待恢复记录永不删除。

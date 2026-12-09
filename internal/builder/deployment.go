@@ -22,6 +22,9 @@ func (b *ConfigBuilder) validate() error {
 	if err := storage.ValidateSettings(b.settings); err != nil {
 		return err
 	}
+	if b.platform == "windows" && b.settings.DeploymentRole == "desktop" && b.settings.TunEnabled {
+		return fmt.Errorf("Windows 单机版使用 HTTP/SOCKS5 代理，请关闭 TUN")
+	}
 	if b.settings.DeploymentRole == "gateway" {
 		if p := b.settings.ImportedPolicy; p != nil {
 			var check func(any) bool
@@ -60,7 +63,7 @@ func (b *ConfigBuilder) validate() error {
 			}
 		}
 		if b.platform != "linux" {
-			return fmt.Errorf("家庭网关只支持 Linux；macOS 请使用单机模式")
+			return fmt.Errorf("家庭网关只支持 Linux；请使用单机模式")
 		}
 		if !b.profile.Known || b.profile.Major != 1 || b.profile.Minor < 14 {
 			return fmt.Errorf("家庭网关要求已识别的 sing-box 1.14 或以上 1.x 内核")

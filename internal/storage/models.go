@@ -2,6 +2,7 @@ package storage
 
 import (
 	"github.com/xiaobei/singbox-manager/internal/gateway"
+	"runtime"
 	"time"
 )
 
@@ -182,7 +183,7 @@ func DefaultSettings() *Settings {
 		SingBoxPath:          "bin/sing-box",
 		ConfigPath:           "generated/config.json",
 		MixedPort:            2080,
-		TunEnabled:           true,
+		TunEnabled:           runtime.GOOS != "windows",
 		AllowLAN:             false, // 默认不允许局域网访问
 		ProxyDNS:             "https://1.1.1.1/dns-query",
 		DirectDNS:            "https://dns.alidns.com/dns-query",

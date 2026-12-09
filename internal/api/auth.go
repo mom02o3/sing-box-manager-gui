@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xiaobei/singbox-manager/internal/fileutil"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -139,7 +140,7 @@ func privateWrite(path string, data []byte) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), path)
+	return fileutil.Rename(f.Name(), path)
 }
 func (s *Server) securityBoundary(c *gin.Context) {
 	if len(s.allowedNetworks) > 0 {
