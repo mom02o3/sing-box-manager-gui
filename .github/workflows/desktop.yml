@@ -1,0 +1,87 @@
+name: Desktop packages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build desktop packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+      - name: Build desktop apps with bundled sbm
+        working-directory: desktop
+        run: |
+          version_flags=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export VERSION="${GITHUB_REF_NAME#v}"
+            version_flags=(-version "$VERSION")
+          fi
+          go tool mygo build "${version_flags[@]}" \
+            -platform darwin/universal,windows/amd64,windows/arm64,linux/amd64,linux/arm64 \
+            -skip-dmg -skip-installer
+      - name: Sign and check the macOS bundle
+        working-directory: desktop
+        run: |
+          package=apple-codesign-0.29.0-x86_64-unknown-linux-musl
+          archive="$RUNNER_TEMP/$package.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$package.tar.gz"
+          printf '%s  %s\n' dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 "$archive" \
+            | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" --strip-components=1 "$package/rcodesign"
+
+          signer="$RUNNER_TEMP/rcodesign"
+          app='dist/darwin-universal/SingBox Manager.app'
+          "$signer" sign --config-file /dev/null "$app"
+          test -s "$app/Contents/_CodeSignature/CodeResources"
+          for binary in "$app/Contents/MacOS/SingBox Manager" "$app/Contents/Resources/sbm"; do
+            format=$(file -b "$binary")
+            [[ "$format" == 'Mach-O universal binary with 2 architectures:'* ]]
+            [[ "$format" == *arm64* && "$format" == *x86_64* ]]
+            signature=$("$signer" print-signature-info --config-file /dev/null "$binary")
+            test "$(grep -Fc 'flags: CodeSignatureFlags(ADHOC)' <<< "$signature")" -eq 2
+          done
+      - name: Prepare desktop artifacts
+        working-directory: desktop/dist
+        run: |
+          artifacts="$RUNNER_TEMP/sbm-gui"
+          mkdir -p "$artifacts"
+
+          (cd darwin-universal && zip -qry "$artifacts/sbm-gui-macos-universal.zip" 'SingBox Manager.app')
+
+          for arch in amd64 arm64; do
+            windows="windows-$arch"
+            test -f "$windows/SingBox Manager.exe"
+            test -f "$windows/sbm.exe"
+            zip -qr "$artifacts/sbm-gui-windows-$arch.zip" "$windows"
+
+            linux="linux-$arch"
+            cp "$linux/"*.deb "$linux/"*.rpm "$linux/"sbm-gui-*-linux-"$arch".tar.gz "$artifacts/"
+          done
+      - name: Upload desktop packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbm-gui
+          path: ${{ runner.temp }}/sbm-gui/
+          if-no-files-found: error
+          compression-level: 0

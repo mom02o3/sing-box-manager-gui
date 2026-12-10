@@ -96,58 +96,6 @@ jobs:
           }
 
   desktop:
-    name: Build desktop packages
-    runs-on: macos-15
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - name: Install frontend dependencies
-        run: pnpm --dir web install --frozen-lockfile
-      - name: Build desktop apps with bundled sbm
-        working-directory: desktop
-        run: go tool mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/amd64,linux/arm64 -skip-dmg -skip-installer
-      - name: Prepare desktop artifacts
-        working-directory: desktop
-        run: |
-          artifacts="$RUNNER_TEMP/sbm-gui"
-          mkdir -p "$artifacts"
-
-          app='dist/darwin-universal/SingBox Manager.app'
-          codesign --verify --deep --strict "$app"
-          for arch in arm64 x86_64; do
-            lipo "$app/Contents/MacOS/SingBox Manager" -verify_arch "$arch"
-            lipo "$app/Contents/Resources/sbm" -verify_arch "$arch"
-          done
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$artifacts/sbm-gui-macos-universal.zip"
-
-          for arch in amd64 arm64; do
-            windows="dist/windows-$arch"
-            test -f "$windows/SingBox Manager.exe"
-            test -f "$windows/sbm.exe"
-            ditto -c -k --keepParent "$windows" "$artifacts/sbm-gui-windows-$arch.zip"
-
-            linux="dist/linux-$arch"
-            cp "$linux/"*.deb "$linux/"*.rpm "$linux/"sbm-gui-*-linux-"$arch".tar.gz "$artifacts/"
-          done
-      - name: Upload desktop packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: sbm-gui
-          path: ${{ runner.temp }}/sbm-gui/
-          if-no-files-found: error
-          compression-level: 0
+    uses: ./.github/workflows/desktop.yml

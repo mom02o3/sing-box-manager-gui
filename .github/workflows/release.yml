@@ -6,10 +6,10 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,10 +75,40 @@ jobs:
             --arg workflow_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             '{version: $version, commit: $commit, build_time: $build_time, go_version: $go_version, workflow_url: $workflow_url}' \
             > dist/build-info.json
-          (cd dist && sha256sum sbm-* install-gateway.sh build-info.json > SHA256SUMS)
+
+      - name: Upload command-line packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbm-release
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
+  publish:
+    needs: [build, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbm-release
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbm-gui
+          path: dist
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum sbm-* install-gateway.sh build-info.json > SHA256SUMS
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true

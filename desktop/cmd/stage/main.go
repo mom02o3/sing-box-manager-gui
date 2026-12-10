@@ -33,6 +33,9 @@ func main() {
 func buildManager(targetOS, arch string) error {
 	name := "sbm"
 	ldflags := "-s -w"
+	if version := os.Getenv("VERSION"); version != "" {
+		ldflags += " -X main.Version=" + version
+	}
 	if targetOS == "windows" {
 		name += ".exe"
 		ldflags += " -H=windowsgui"
