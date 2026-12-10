@@ -2,3 +2,5 @@
 /dist/
 /.mygo/
 mygo_windows_*.syso
+/resources/*/sbm
+/resources/*/sbm.exe

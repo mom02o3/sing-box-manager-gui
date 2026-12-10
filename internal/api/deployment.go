@@ -21,14 +21,16 @@ import (
 )
 
 func (s *Server) setupDeploymentRoutes(r *gin.RouterGroup) {
-	r.GET("/gateway/status", s.gatewayStatus)
-	r.GET("/gateway/clients", s.gatewayClients)
-	r.PUT("/gateway/settings", s.saveGatewaySettings)
-	r.POST("/gateway/preview", s.gatewayPreview)
-	r.POST("/gateway/check", s.gatewayCheck)
-	r.POST("/gateway/apply", s.gatewayApply)
-	r.POST("/gateway/rollback", s.gatewayRollback)
-	r.POST("/gateway/restart-manager", s.restartGatewayManager)
+	if !s.desktop {
+		r.GET("/gateway/status", s.gatewayStatus)
+		r.GET("/gateway/clients", s.gatewayClients)
+		r.PUT("/gateway/settings", s.saveGatewaySettings)
+		r.POST("/gateway/preview", s.gatewayPreview)
+		r.POST("/gateway/check", s.gatewayCheck)
+		r.POST("/gateway/apply", s.gatewayApply)
+		r.POST("/gateway/rollback", s.gatewayRollback)
+		r.POST("/gateway/restart-manager", s.restartGatewayManager)
+	}
 	r.POST("/config/check", s.checkConfig)
 	r.GET("/config/patch", s.getConfigPatch)
 	r.PUT("/config/patch", s.saveConfigPatch)

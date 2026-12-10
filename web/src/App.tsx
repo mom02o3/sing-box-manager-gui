@@ -1,9 +1,10 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import { ToastContainer } from './components/ToastContainer';
 import AuthGate from './components/AuthGate';
+import { useDesktopMode } from './store/desktopMode';
 // 除首页外均按路由拆分，首屏只下载仪表盘所需代码。
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 const Rules = lazy(() => import('./pages/Rules'));
@@ -16,6 +17,10 @@ const Proxies = lazy(() => import('./pages/Proxies'));
 const Connections = lazy(() => import('./pages/Connections'));
 const DNSQueries = lazy(() => import('./pages/DNSQueries'));
 const Agent = lazy(() => import('./pages/Agent'));
+
+function ServerOnly({ children }: { children: ReactNode }) {
+  return useDesktopMode() ? <Navigate to="/" replace /> : children;
+}
 
 function App() {
   return (
@@ -34,8 +39,8 @@ function App() {
             <Route path="recent-domains" element={null} />
           </Route>
           <Route path="/settings" element={<Settings />} />
-          <Route path="/agent" element={<Agent />} />
-          <Route path="/gateway" element={<Gateway />} />
+          <Route path="/agent" element={<ServerOnly><Agent /></ServerOnly>} />
+          <Route path="/gateway" element={<ServerOnly><Gateway /></ServerOnly>} />
           <Route path="/migration" element={<Navigate to="/configuration/import" replace />} />
           <Route path="/configuration/import" element={<ConfigurationImport />} />
           <Route path="/configuration" element={<Configuration />} />

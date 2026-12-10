@@ -3,6 +3,7 @@ import { Button, Checkbox, Textarea } from '@nextui-org/react';
 import { Link } from 'react-router-dom';
 import { errorMessage, configImportApi } from '../api';
 import { useStore } from '../store';
+import { useDesktopMode } from '../store/desktopMode';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import { ArrowLeft, Upload, FileCode, AlertOctagon, AlertTriangle, CheckCircle2, RotateCcw, Copy, ChevronDown, ChevronUp } from 'lucide-react';
@@ -17,6 +18,7 @@ interface ImportPreview {
 }
 
 export default function ConfigurationImport() {
+  const desktop = useDesktopMode();
   const [config, setConfig] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -142,12 +144,12 @@ export default function ConfigurationImport() {
             >
               配置审查 →
             </Link>
-            <Link
+            {!desktop && <Link
               to="/gateway"
               className="font-mono text-xs px-2.5 py-1 bg-white/[0.05] border border-white/[0.08] text-zinc-300 rounded-[2px] hover:text-white"
             >
               部署与设备
-            </Link>
+            </Link>}
           </div>
         </div>
       )}

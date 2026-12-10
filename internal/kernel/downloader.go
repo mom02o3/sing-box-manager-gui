@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // downloadAndInstall 下载并安装内核
@@ -20,16 +21,9 @@ func (m *Manager) downloadAndInstall(version string) {
 		}
 	}()
 
-	// 1. 获取 releases
+	// 1. 获取适用于本平台的发布资源。
 	m.updateProgress("preparing", 0, "正在获取版本信息...", 0, 0)
-	releases, err := m.FetchReleases()
-	if err != nil {
-		m.setDownloadComplete("error", fmt.Sprintf("获取版本信息失败: %v", err))
-		return
-	}
-
-	// 2. 获取对应平台的资源信息
-	asset, err := m.getAssetInfo(releases, version)
+	version, asset, err := m.resolveDownload(version)
 	if err != nil {
 		m.setDownloadComplete("error", err.Error())
 		return
@@ -72,9 +66,54 @@ func (m *Manager) downloadAndInstall(version string) {
 	m.setDownloadComplete("completed", fmt.Sprintf("sing-box %s 安装成功", version))
 }
 
+func (m *Manager) resolveDownload(version string) (string, *GithubAsset, error) {
+	// A fresh desktop setup can use the official release redirect even when
+	// the unauthenticated GitHub API quota is exhausted.
+	if version == "" && m.getSettings().GithubProxy == "" {
+		if tag, err := latestReleaseTag(); err == nil {
+			name := m.buildAssetName(tag)
+			if name != "" {
+				return tag, &GithubAsset{Name: name, BrowserDownloadURL: "https://github.com/SagerNet/sing-box/releases/download/" + tag + "/" + name}, nil
+			}
+		}
+	}
+	releases, err := m.FetchReleases()
+	if err != nil {
+		return "", nil, fmt.Errorf("获取版本信息失败: %w", err)
+	}
+	if version == "" && len(releases) > 0 {
+		version = releases[0].TagName
+	}
+	asset, err := m.getAssetInfo(releases, version)
+	return version, asset, err
+}
+
+func latestReleaseTag() (string, error) {
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Head("https://github.com/SagerNet/sing-box/releases/latest")
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	location, err := response.Location()
+	if err != nil || location.Scheme != "https" || location.Host != "github.com" {
+		return "", fmt.Errorf("官方发布页未返回有效的版本地址")
+	}
+	tag, ok := strings.CutPrefix(location.Path, "/SagerNet/sing-box/releases/tag/")
+	if !ok || !stableReleaseTag.MatchString(tag) {
+		return "", fmt.Errorf("官方发布页未返回稳定版")
+	}
+	return tag, nil
+}
+
 // downloadFile 下载文件
 func (m *Manager) downloadFile(url, dest string, totalSize int64) error {
-	resp, err := http.Get(url)
+	resp, err := kernelDownloadClient.Get(url)
 	if err != nil {
 		return err
 	}
@@ -82,6 +121,9 @@ func (m *Manager) downloadFile(url, dest string, totalSize int64) error {
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("下载失败，HTTP 状态码: %d", resp.StatusCode)
+	}
+	if totalSize <= 0 {
+		totalSize = max(0, resp.ContentLength)
 	}
 
 	out, err := os.Create(dest)

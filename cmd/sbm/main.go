@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/xiaobei/singbox-manager/internal/api"
 	"github.com/xiaobei/singbox-manager/internal/ctl"
@@ -63,8 +69,17 @@ func main() {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(96 << 20)
 	}
-	flag.Parse()
-	if err := run(); err != nil {
+	desktop := len(os.Args) > 1 && os.Args[1] == "--internal-desktop"
+	if desktop {
+		if len(os.Args) != 3 || !filepath.IsAbs(os.Args[2]) {
+			fmt.Fprintln(os.Stderr, "桌面管理器需要绝对数据目录")
+			os.Exit(2)
+		}
+		dataDir = os.Args[2]
+	} else {
+		flag.Parse()
+	}
+	if err := run(desktop); err != nil {
 		fmt.Fprintf(os.Stderr, "启动管理器失败: %v\n", err)
 		os.Exit(1)
 	}
@@ -97,10 +112,21 @@ func validateListen(host string, port int, cert, key, networks string, allowHTTP
 	return net.JoinHostPort(ip.String(), strconv.Itoa(port)), allowed, nil
 }
 
-func run() error {
-	addr, allowed, err := validateListen(listenHost, port, tlsCert, tlsKey, allowNetwork, allowInsecureHTTP)
-	if err != nil {
-		return err
+func run(desktop bool) error {
+	const automaticDesktopAddress = "127.0.0.1:0"
+	addr := automaticDesktopAddress
+	var bootstrap *os.File
+	if desktop {
+		bootstrap = os.Stdout
+		os.Stdout = os.Stderr
+	}
+	var allowed []*net.IPNet
+	var err error
+	if !desktop {
+		addr, allowed, err = validateListen(listenHost, port, tlsCert, tlsKey, allowNetwork, allowInsecureHTTP)
+		if err != nil {
+			return err
+		}
 	}
 	var certificate *tls.Certificate
 	if tlsCert != "" {
@@ -134,20 +160,55 @@ func run() error {
 	}
 	logger.Printf("singbox-manager v%s", Version)
 	logger.Printf("数据目录: %s", dataDir)
-	store, err := storage.NewJSONStore(dataDir)
+	openStore := storage.NewJSONStore
+	if desktop {
+		openStore = storage.NewDesktopJSONStore
+	}
+	store, err := openStore(dataDir)
 	if err != nil {
 		return fmt.Errorf("初始化存储失败: %w", err)
 	}
-	processManager := daemon.NewProcessManager(kernel.BinaryPath(dataDir), filepath.Join(dataDir, "generated", "config.json"), dataDir)
-	launchdManager, err := daemon.NewLaunchdManager()
-	if err != nil {
-		logger.Printf("launchd 管理不可用: %v", err)
+	configPath := filepath.Join(dataDir, "generated", "config.json")
+	if desktop {
+		settings := store.GetSettings()
+		if settings.DeploymentRole != "desktop" || settings.Gateway.Enabled {
+			return fmt.Errorf("桌面应用的数据目录须使用单机配置")
+		}
+		if settings.WebPort > 0 && settings.WebPort <= 65535 {
+			addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(settings.WebPort))
+		}
+		configPath = settings.ConfigPath
+		if !filepath.IsAbs(configPath) {
+			configPath = filepath.Join(dataDir, configPath)
+		}
 	}
-	systemdManager, err := daemon.NewSystemdManager()
-	if err != nil {
-		logger.Printf("systemd 管理不可用: %v", err)
+	processManager := daemon.NewProcessManager(kernel.BinaryPath(dataDir), configPath, dataDir)
+	// Bind before attempting to start the kernel, even in CLI mode.
+	listener, err := net.Listen("tcp", addr)
+	if err != nil && desktop && addr != automaticDesktopAddress {
+		listener, err = net.Listen("tcp", automaticDesktopAddress)
 	}
-	server := api.NewServer(store, processManager, launchdManager, systemdManager, execPath, port, Version)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	addr = listener.Addr().String()
+	var server *api.Server
+	var desktopSession string
+	if desktop {
+		desktopSession = rand.Text()
+		server = api.NewDesktopServer(store, processManager, execPath, listener.Addr().(*net.TCPAddr).Port, Version, desktopSession)
+	} else {
+		launchdManager, err := daemon.NewLaunchdManager()
+		if err != nil {
+			logger.Printf("launchd 管理不可用: %v", err)
+		}
+		systemdManager, err := daemon.NewSystemdManager()
+		if err != nil {
+			logger.Printf("systemd 管理不可用: %v", err)
+		}
+		server = api.NewServer(store, processManager, launchdManager, systemdManager, execPath, port, Version)
+	}
 	if !server.AuthReady() {
 		return fmt.Errorf("认证初始化失败，管理服务未启动；请检查数据目录中的认证文件权限和格式")
 	}
@@ -160,20 +221,38 @@ func run() error {
 	if err := server.RecoverConfigPatchPublication(); err != nil {
 		return fmt.Errorf("恢复补丁发布失败: %w", err)
 	}
-	server.RecoverAgentOperations()
-	if _, err := os.Stat(filepath.Join(dataDir, "setup-token")); err == nil {
-		logger.Printf("首次登录初始化令牌文件: %s", filepath.Join(dataDir, "setup-token"))
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// 先绑定管理端口，避免端口冲突时留下脱离管理的内核进程。
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
+	if desktop {
+		// On all platforms the parent owns the other end of stdin, including on crash.
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+		httpServer.BaseContext = func(net.Listener) context.Context { return ctx }
+		defer func() {
+			stop()
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = httpServer.Shutdown(shutdown)
+			_ = httpServer.Close()
+			if err := server.StopDesktopCore(); err != nil {
+				logger.Printf("停止桌面内核失败: %v", err)
+			}
+		}()
+	} else {
+		server.RecoverAgentOperations()
+		if _, err := os.Stat(filepath.Join(dataDir, "setup-token")); err == nil {
+			logger.Printf("首次登录初始化令牌文件: %s", filepath.Join(dataDir, "setup-token"))
+		}
 	}
-	defer listener.Close()
-	if err := server.StartConfiguredCore(); err != nil {
-		logger.Printf("自动启动 sing-box 失败: %v", err)
+	startCore := func() {
+		if err := server.StartConfiguredCore(); err != nil {
+			logger.Printf("自动启动 sing-box 失败: %v", err)
+		}
+	}
+	if !desktop {
+		startCore()
 	}
 	server.StartScheduler()
 	defer server.StopScheduler()
@@ -192,12 +271,28 @@ func run() error {
 			serveErrors <- httpServer.Serve(listener)
 		}
 	}()
+	if desktop {
+		// stdout is a private bootstrap pipe, never a log file or a WebView URL.
+		ready := struct {
+			Address string `json:"address"`
+			Session string `json:"session"`
+		}{Address: addr, Session: desktopSession}
+		if err := json.NewEncoder(bootstrap).Encode(ready); err != nil {
+			return err
+		}
+		_ = bootstrap.Close()
+		go startCore()
+	}
 	select {
 	case err := <-serveErrors:
+		if desktop && errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
+			return nil
+		}
 		return err
 	case <-ctx.Done():
-		// 管理器退出不终止已记录身份的 sing-box，下次启动按身份恢复。
-		logger.Printf("管理器退出，保留受管 sing-box 运行状态")
+		if !desktop {
+			logger.Printf("管理器退出，保留受管 sing-box 运行状态")
+		}
 		return nil
 	}
 }

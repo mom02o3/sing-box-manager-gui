@@ -2,9 +2,10 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -13,19 +14,78 @@ import (
 const appName = "SingBox Manager"
 
 func main() {
-	port := flag.Int("port", 9090, "本机 sbm 管理端口")
-	flag.Parse()
-	if *port < 1 || *port > 65535 {
-		log.Fatal("管理端口必须在 1 到 65535 之间")
-	}
-	panel := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", *port)}
-
-	mygo.App.SetName(appName)
-	mygo.App.WhenReady(func() { openPanel(panel) })
-	mygo.App.OnWindowAllClosed(mygo.App.Quit)
-	if err := mygo.App.Run(); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func run() error {
+	if os.Getenv("MYGO_GENERATE") != "" {
+		return mygo.App.Run()
+	}
+	dataDir := flag.String("data", "", "桌面版数据目录")
+	flag.Parse()
+	mygo.App.SetName(appName)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
+	mygo.App.OnSecondInstance(func([]string, string) {
+		for _, window := range mygo.Windows() {
+			window.Show()
+			window.Focus()
+		}
+	})
+
+	path, err := desktopDataDir(*dataDir)
+	var manager *managerProcess
+	if err == nil {
+		manager, err = startManager(path)
+	}
+	if manager != nil {
+		defer manager.stop()
+	}
+	mygo.App.WhenReady(func() {
+		go func() {
+			if err != nil {
+				showStartupError(err)
+				return
+			}
+			panel, token, err := manager.waitReady()
+			if err != nil {
+				showStartupError(err)
+				return
+			}
+			if err := mygo.Cookies.Set(mygo.Cookie{
+				Name: "sbm_desktop_session", Value: token, Domain: panel.Hostname(),
+				HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
+			}); err != nil {
+				showStartupError(err)
+				return
+			}
+			openPanel(panel)
+		}()
+	})
+	mygo.App.OnWindowAllClosed(mygo.App.Quit)
+	return mygo.App.Run()
+}
+
+func desktopDataDir(override string) (string, error) {
+	if override != "" {
+		return filepath.Abs(override)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "singbox-manager-desktop"), nil
+}
+
+func showStartupError(err error) {
+	log.Print(err)
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+		Title: appName, Type: mygo.MessageError, Message: "桌面管理器启动失败", Detail: err.Error(),
+	})
+	mygo.App.Quit()
 }
 
 func openPanel(panel url.URL) {
@@ -63,7 +123,7 @@ func openPanel(panel url.URL) {
 				Type:         mygo.MessageError,
 				Title:        appName,
 				Message:      "无法打开本机 sbm 面板",
-				Detail:       "请确认 sbm 已启动并在 " + panel.String() + " 提供管理页面。",
+				Detail:       "无法连接内置管理器，请重试或重新打开桌面应用。",
 				Buttons:      []string{"重试", "关闭"},
 				CancelButton: 1,
 			})

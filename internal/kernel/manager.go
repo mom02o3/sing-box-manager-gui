@@ -10,9 +10,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
+
+var kernelDownloadClient = &http.Client{Timeout: 5 * time.Minute}
+var stableReleaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 // KernelInfo 内核信息
 type KernelInfo struct {
@@ -139,7 +143,8 @@ func (m *Manager) FetchReleases() ([]GithubRelease, error) {
 		apiURL = settings.GithubProxy + apiURL
 	}
 
-	resp, err := http.Get(apiURL)
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Get(apiURL)
 	if err != nil {
 		return nil, fmt.Errorf("获取 releases 失败: %w", err)
 	}
@@ -159,10 +164,9 @@ func (m *Manager) FetchReleases() ([]GithubRelease, error) {
 	}
 
 	// 过滤稳定版本（排除 alpha, beta, rc）
-	stablePattern := regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 	stableReleases := make([]GithubRelease, 0)
 	for _, release := range releases {
-		if !release.Prerelease && stablePattern.MatchString(release.TagName) {
+		if !release.Prerelease && stableReleaseTag.MatchString(release.TagName) {
 			stableReleases = append(stableReleases, release)
 		}
 	}

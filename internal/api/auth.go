@@ -26,6 +26,7 @@ import (
 const (
 	sessionLifetime           = 8 * time.Hour
 	rememberedSessionLifetime = 30 * 24 * time.Hour
+	desktopCookieName         = "sbm_desktop_session"
 )
 
 type authSession struct {
@@ -47,12 +48,13 @@ type loginLimit struct {
 	Since time.Time
 }
 type authManager struct {
-	mu       sync.Mutex
-	dir      string
-	hash     []byte
-	setup    string
-	sessions map[[32]byte]authSession
-	limits   map[string]loginLimit
+	mu               sync.Mutex
+	dir              string
+	hash             []byte
+	setup            string
+	sessions         map[[32]byte]authSession
+	limits           map[string]loginLimit
+	desktopTokenHash *[32]byte
 }
 
 func newAuth(dir string) (*authManager, error) {
@@ -197,6 +199,14 @@ func (a *authManager) authenticated(c *gin.Context) bool {
 }
 
 func (a *authManager) authenticatedLocked(c *gin.Context) bool {
+	if a.desktopTokenHash != nil {
+		token, err := c.Cookie(desktopCookieName)
+		if err != nil {
+			return false
+		}
+		hash := sha256.Sum256([]byte(token))
+		return subtle.ConstantTimeCompare(hash[:], a.desktopTokenHash[:]) == 1
+	}
 	token, e := c.Cookie("sbm_session")
 	if e != nil {
 		return false
@@ -223,6 +233,10 @@ func (s *Server) requireAuth(c *gin.Context) {
 func (s *Server) authStatus(c *gin.Context) {
 	if s.auth == nil {
 		c.JSON(503, gin.H{"error": "认证服务不可用"})
+		return
+	}
+	if s.desktop {
+		c.JSON(200, gin.H{"data": gin.H{"authenticated": s.auth.authenticated(c), "setup_required": false, "desktop": true}})
 		return
 	}
 	s.auth.mu.Lock()

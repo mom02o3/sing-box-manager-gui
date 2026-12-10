@@ -22,6 +22,24 @@ type JSONStore struct {
 
 // NewJSONStore 创建新的 JSON 存储
 func NewJSONStore(dataDir string) (*JSONStore, error) {
+	return newJSONStore(dataDir, DefaultSettings(), DefaultRuleGroups())
+}
+
+func NewDesktopJSONStore(dataDir string) (*JSONStore, error) {
+	settings := DefaultSettings()
+	settings.MixedPort = 12080
+	settings.WebPort = 19090
+	settings.ClashAPIPort = 19091
+	settings.TunEnabled = false
+	groups := DefaultRuleGroups()
+	// A fresh installation can start without fetching remote rule sets.
+	for i := range groups {
+		groups[i].Enabled = false
+	}
+	return newJSONStore(dataDir, settings, groups)
+}
+
+func newJSONStore(dataDir string, defaults *Settings, groups []RuleGroup) (*JSONStore, error) {
 	store := &JSONStore{
 		dataDir: dataDir,
 	}
@@ -44,7 +62,7 @@ func NewJSONStore(dataDir string) (*JSONStore, error) {
 		return nil, err
 	}
 	// 加载数据
-	if err := store.load(); err != nil {
+	if err := store.load(defaults, groups); err != nil {
 		return nil, err
 	}
 
@@ -52,7 +70,7 @@ func NewJSONStore(dataDir string) (*JSONStore, error) {
 }
 
 // load 加载数据
-func (s *JSONStore) load() error {
+func (s *JSONStore) load(defaults *Settings, groups []RuleGroup) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -66,8 +84,8 @@ func (s *JSONStore) load() error {
 			ManualNodes:   []ManualNode{},
 			Filters:       []Filter{},
 			Rules:         []Rule{},
-			RuleGroups:    DefaultRuleGroups(),
-			Settings:      DefaultSettings(),
+			RuleGroups:    groups,
+			Settings:      defaults,
 		}
 		// 新装与重新加载使用相同默认值，避免首次保存被误判为网关拓扑变更。
 		NormalizeSettings(s.data.Settings)
@@ -80,19 +98,19 @@ func (s *JSONStore) load() error {
 		return fmt.Errorf("读取数据文件失败: %w", err)
 	}
 
-	s.data = &AppData{Settings: DefaultSettings()}
+	s.data = &AppData{Settings: defaults}
 	if err := json.Unmarshal(data, s.data); err != nil {
 		return fmt.Errorf("解析数据文件失败: %w", err)
 	}
 
 	// 确保 Settings 不为空
 	if s.data.Settings == nil {
-		s.data.Settings = DefaultSettings()
+		s.data.Settings = defaults
 	}
 
 	// 确保 RuleGroups 不为空
 	if s.data.RuleGroups == nil && s.data.SchemaVersion < 2 {
-		s.data.RuleGroups = DefaultRuleGroups()
+		s.data.RuleGroups = groups
 	}
 	for i := range s.data.CustomRuleSets {
 		set := &s.data.CustomRuleSets[i]

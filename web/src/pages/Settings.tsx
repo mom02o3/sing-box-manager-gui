@@ -1,4 +1,5 @@
 import { errorMessage } from '../api';
+import { useDesktopMode } from '../store/desktopMode';
 import { useEffect, useState, useRef } from 'react';
 import {
   Input,
@@ -73,6 +74,7 @@ interface GithubRelease {
 }
 
 export default function Settings() {
+	const desktop = useDesktopMode();
   const { settings, fetchSettings, updateSettings } = useStore();
   const [formData, setFormData] = useState<SettingsType | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<{ installed: boolean; running: boolean; supported: boolean } | null>(null);
@@ -102,10 +104,10 @@ export default function Settings() {
 
   useEffect(() => {
     fetchSettings();
-    fetchDaemonStatus();
+    if (!desktop) fetchDaemonStatus();
     fetchKernelInfo();
     fetchSystemHosts();
-  }, [fetchSettings]);
+  }, [desktop, fetchSettings]);
 
   useEffect(() => {
     if (settings) {
@@ -456,18 +458,18 @@ export default function Settings() {
 
       <PanelPreferences />
 
-      <PasswordSettings />
+      {!desktop && <PasswordSettings />}
 
       {/* 快捷导航定位 */}
       <div className="flex flex-wrap items-center gap-2 p-2 rounded-[3px] border border-white/[0.06] bg-default-100/40 dark:bg-black/30 text-xs font-mono">
         <span className="text-[11px] text-zinc-500">// 快速跳转:</span>
-        <button
+        {!desktop && <button
           type="button"
           onClick={() => document.getElementById('section-update')?.scrollIntoView({ behavior: 'smooth' })}
           className="px-2.5 py-1 rounded-[2px] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer"
         >
           版本更新
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => document.getElementById('section-kernel')?.scrollIntoView({ behavior: 'smooth' })}
@@ -489,7 +491,7 @@ export default function Settings() {
         >
           DNS 与 Hosts
         </button>
-        {daemonStatus?.supported && (
+        {!desktop && daemonStatus?.supported && (
           <button
             type="button"
             onClick={() => document.getElementById('section-daemon')?.scrollIntoView({ behavior: 'smooth' })}
@@ -500,7 +502,7 @@ export default function Settings() {
         )}
       </div>
 
-      <UpdatePanel />
+      {!desktop && <UpdatePanel />}
 
       {/* 1. sing-box 内核状态与下载 */}
       <div id="section-kernel" className="rounded-[4px] border border-white/[0.08] bg-[#0a0a0e] overflow-hidden scroll-mt-16">
@@ -947,10 +949,10 @@ export default function Settings() {
           </div>
           <div className="p-4 space-y-3">
             <p className="font-mono text-[10px] text-zinc-500 leading-relaxed">
-              管理 API 默认仅监听 127.0.0.1 本地回环。远程访问推荐使用 SSH 隧道或内置 TLS 反向代理。
+              {desktop ? '桌面面板使用本机回环端口。' : '管理 API 默认仅监听 127.0.0.1 本地回环。远程访问推荐使用 SSH 隧道或内置 TLS 反向代理。'}
             </p>
             <div className="grid grid-cols-2 gap-3">
-              <Input
+              {!desktop && <Input
                 type="number"
                 label="Web 管理端口"
                 placeholder="9090"
@@ -961,7 +963,7 @@ export default function Settings() {
                   input: 'font-mono text-xs text-zinc-400',
                   inputWrapper: 'bg-[#060608] border border-white/[0.04] rounded-[2px] opacity-75',
                 }}
-              />
+              />}
               <Input
                 type="number"
                 label="内核控制 API 端口"
@@ -1003,12 +1005,12 @@ export default function Settings() {
             <div className="flex items-center gap-2">
               <Cpu className="w-4 h-4 text-interface-orange" />
               <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-                AUTOMATION // 守护流水线
+                {desktop ? '自动化' : 'AUTOMATION // 守护流水线'}
               </h2>
             </div>
           </div>
           <div className="p-4 space-y-4">
-            <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-4">
+            {!desktop && <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-4">
               <div>
                 <p id="core-auto-start-label" className="font-mono text-xs font-semibold text-zinc-200">
                   随管理器启动 sing-box
@@ -1026,7 +1028,7 @@ export default function Settings() {
                 onValueChange={(enabled) => void handleCoreAutoStart(enabled)}
                 classNames={{ wrapper: 'group-data-[selected=true]:bg-[#ff5722]' }}
               />
-            </div>
+            </div>}
 
             <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between">
               <div>
@@ -1066,7 +1068,7 @@ export default function Settings() {
       </div>
 
       {/* 5. 守护进程服务管理 (Daemon) */}
-      {daemonStatus?.supported && (
+      {!desktop && daemonStatus?.supported && (
         <div id="section-daemon" className="rounded-[4px] border border-white/[0.08] bg-[#0a0a0e] overflow-hidden scroll-mt-16">
           <div className="flex items-center justify-between px-4 py-2.5 bg-[#0d0e12] border-b border-white/[0.08]">
             <div className="flex items-center gap-2">
@@ -1324,7 +1326,7 @@ export default function Settings() {
       </Modal>
 
       {/* 卸载后台服务二次确认 */}
-      <ConfirmModal
+      {!desktop && <ConfirmModal
         isOpen={uninstallConfirm}
         title="卸载后台服务 (DAEMON_UNINSTALL)"
         onClose={() => setUninstallConfirm(false)}
@@ -1334,7 +1336,7 @@ export default function Settings() {
         <p className="font-mono text-xs text-zinc-300 leading-relaxed">
           卸载后，sbm 管理服务将不再于系统启动时自启，当前的后台守护进程将停止运行。当前活动的 Web 管理连接与终端代理可能立即中断。
         </p>
-      </ConfirmModal>
+      </ConfirmModal>}
     </div>
   );
 }

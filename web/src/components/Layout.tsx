@@ -29,6 +29,7 @@ import ThemeToggle from './ThemeToggle';
 import AgentBanner from './AgentBanner';
 import UpdateBanner from './UpdateBanner';
 import { useUpdateStore } from '../store/update';
+import { useDesktopMode } from '../store/desktopMode';
 
 const menuItems = [
   { path: '/', icon: LayoutDashboard, label: '仪表盘', code: '01' },
@@ -49,6 +50,7 @@ interface LayoutProps {
 }
 
 export default function Layout({ children }: LayoutProps) {
+	const desktop = useDesktopMode();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const location = useLocation();
   const { settings, fetchSettings, serviceStatus, fetchServiceStatus } = useStore();
@@ -119,7 +121,7 @@ export default function Layout({ children }: LayoutProps) {
           <div className="px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-400 dark:text-zinc-600 font-mono">
             // navigation
           </div>
-          {menuItems.map((item) => {
+          {menuItems.filter(({ path }) => !desktop || (path !== '/gateway' && path !== '/agent')).map((item) => {
             const isActive =
               location.pathname === item.path ||
               ((item.path === '/configuration' || item.path === '/logs') && location.pathname.startsWith(`${item.path}/`));
@@ -164,7 +166,7 @@ export default function Layout({ children }: LayoutProps) {
         <div className="p-3 border-t border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/80 dark:bg-black/40 space-y-2">
           {/* 退出与版本 */}
           <div className="pt-1 flex items-center justify-between px-1">
-            <button
+            {!desktop && <button
               onClick={async () => {
                 try {
                   await authApi.logout();
@@ -177,16 +179,16 @@ export default function Layout({ children }: LayoutProps) {
             >
               <LogOut className="size-3" />
               <span>LOGOUT</span>
-            </button>
+            </button>}
             {serviceStatus?.sbm_version && (
               <Link
-                to="/settings#section-update"
+                to={desktop ? '/settings#section-kernel' : '/settings#section-update'}
                 onClick={() => setNavigationOpen(false)}
-                title={update?.available ? `发现新版本 v${update.latest?.version}` : '版本更新'}
+                title={desktop ? '桌面管理器版本' : update?.available ? `发现新版本 v${update.latest?.version}` : '版本更新'}
                 className="relative font-mono text-[10px] text-zinc-500 dark:text-zinc-500 bg-zinc-200/60 dark:bg-white/[0.03] px-1.5 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.05] hover:border-[#ff5722]/50"
               >
                 v{serviceStatus.sbm_version}
-                {update?.available && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#ff5722]" />}
+                {!desktop && update?.available && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#ff5722]" />}
               </Link>
             )}
           </div>
@@ -255,8 +257,7 @@ export default function Layout({ children }: LayoutProps) {
         {/* 页面主内容 */}
         <main className="min-w-0 flex-1 p-3 sm:p-6 md:p-8 bg-[#f6f7fb] dark:bg-[#070709] bg-grid-tech transition-colors duration-150">
           <div className="max-w-7xl mx-auto">
-            <AgentBanner />
-            <UpdateBanner />
+            {!desktop && <><AgentBanner /><UpdateBanner /></>}
             {children}
           </div>
         </main>

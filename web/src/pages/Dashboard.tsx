@@ -3,12 +3,14 @@ import RuntimeOverview from '../components/RuntimeOverview';
 import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip } from '@nextui-org/react';
 import { Play, Square, RefreshCw, HardDrive, Wifi, Info, Activity, Terminal, ArrowUpRight, Zap, Cpu } from 'lucide-react';
 import { useStore } from '../store';
-import { errorMessage } from '../api';
+import { errorMessage, kernelApi } from '../api';
+import { useDesktopMode } from '../store/desktopMode';
 import { useNavigate } from 'react-router-dom';
 import useServiceControls from '../hooks/useServiceControls';
 import useVisibleInterval from '../hooks/useVisibleInterval';
 
 export default function Dashboard() {
+  const desktop = useDesktopMode();
   const navigate = useNavigate();
   const { serviceStatus, subscriptions, systemInfo, settings, fetchSubscriptions, fetchSystemInfo, fetchSettings } = useStore();
 
@@ -46,6 +48,11 @@ export default function Dashboard() {
   const totalNodes = subscriptions.reduce((sum, sub) => sum + sub.node_count, 0);
   const enabledSubs = subscriptions.filter(sub => sub.enabled).length;
   const isRunning = serviceStatus?.running ?? false;
+  const [kernelProgress, setKernelProgress] = useState<{ status: string; message: string } | null>(null);
+  useVisibleInterval(() => {
+    void kernelApi.getProgress().then((res) => setKernelProgress(res.data.data)).catch(() => {});
+  }, 1500, desktop && !isRunning);
+  const preparingKernel = desktop && !isRunning && kernelProgress && ['preparing', 'downloading', 'extracting', 'installing'].includes(kernelProgress.status);
   const controlsDisabled = !serviceStatus || serviceAction !== null;
 
   return (
@@ -66,7 +73,7 @@ export default function Dashboard() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        {!desktop && <div className="flex items-center gap-3">
           <Button
             size="sm"
             className="font-mono text-xs rounded-[3px] border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#0f1118] text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:border-[#ff5722]/50 shadow-2xs transition-all"
@@ -75,13 +82,13 @@ export default function Dashboard() {
           >
             部署与设备策略
           </Button>
-        </div>
+        </div>}
       </div>
 
       <RuntimeOverview />
 
       {/* 部署说明提示 */}
-      <div className="relative rounded-[3px] border border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d12] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden shadow-2xs">
+      {!desktop && <div className="relative rounded-[3px] border border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d12] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden shadow-2xs">
         <div className="absolute left-0 top-0 bottom-0 w-1 bg-[#ff5722]"></div>
         <div className="flex items-center gap-3 pl-2">
           <Zap className="size-4 text-[#ff5722] shrink-0" />
@@ -90,7 +97,7 @@ export default function Dashboard() {
           </p>
         </div>
         <span className="text-[11px] text-zinc-400 dark:text-zinc-500 font-mono pl-2 sm:pl-0">草案与实际接管状态请在部署页核对</span>
-      </div>
+      </div>}
 
       {/* E2B 沙盒终端视窗风格：核心服务面板 */}
       <div className="rounded-[4px] border border-zinc-200/80 dark:border-white/[0.09] bg-white dark:bg-[#0b0c10] shadow-sm dark:shadow-[0_8px_30px_rgb(0,0,0,0.6)] overflow-hidden">
@@ -135,6 +142,12 @@ export default function Dashboard() {
               <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono">
                 核心网络转发与路由协议处理引擎 · 单实例受控
               </p>
+              {desktop && !isRunning && kernelProgress?.message && kernelProgress.status !== 'completed' && (
+                <div role="status" className="text-xs text-zinc-600 dark:text-zinc-300">
+                  {kernelProgress.message}
+                  {kernelProgress.status === 'error' && <Button size="sm" variant="light" onPress={() => navigate('/settings#section-kernel')}>打开内核设置</Button>}
+                </div>
+              )}
             </div>
 
             {/* 控制操作按钮组 */}
@@ -165,7 +178,7 @@ export default function Dashboard() {
                   size="sm"
                   className="font-mono text-xs rounded-[3px] bg-[#ff5722] hover:bg-[#ff6e40] text-white font-bold uppercase tracking-wider shadow-geek-glow transition-all"
                   startContent={<Play className="size-3.5 fill-current" />}
-                  isDisabled={controlsDisabled || !settings}
+                  isDisabled={controlsDisabled || !settings || !!preparingKernel}
                   onPress={() => controlService('start')}
                 >
                   {needsDNSBypassEnable ? '检查并启用' : '启动服务'}

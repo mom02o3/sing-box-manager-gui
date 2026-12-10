@@ -4,6 +4,7 @@ import { isAxiosError } from 'axios';
 import { Link } from 'react-router-dom';
 import { configApi, errorMessage, gatewayApi } from '../api';
 import { useStore } from '../store';
+import { useDesktopMode } from '../store/desktopMode';
 import ConfirmModal from '../components/ConfirmModal';
 import { toast } from '../components/Toast';
 import ConfigPreview from '../components/ConfigPreview';
@@ -17,6 +18,7 @@ interface ConfigVersion {name: string; hash: string; updated_at: string; bytes: 
 interface ConfigDiff { current: string; candidate: string; changed: boolean; current_info?: ConfigPreviewInfo; candidate_info?: ConfigPreviewInfo; split?: ConfigSplitDiff; patch_changes?: ConfigPatchChange[] | null; patch_revision?: string }
 
 export default function Configuration() {
+  const desktop = useDesktopMode();
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
   const [restoreHash,setRestoreHash] = useState('');
   const [diff, setDiff] = useState<ConfigDiff | null>(null);
@@ -44,7 +46,7 @@ export default function Configuration() {
   const refresh = useCallback(async () => {
     setBusy('preview'); setError(''); setPatchError(''); setCheckedRevision(''); setCheckResult('');
     const [preview, deployment, history, patchState] = await Promise.allSettled([
-      configApi.diff(), gatewayApi.status(), configApi.versions(), configApi.getPatch(),
+      configApi.diff(), desktop ? Promise.resolve(null) : gatewayApi.status(), configApi.versions(), configApi.getPatch(),
     ]);
     const candidate: ConfigDiff | null = preview.status === 'fulfilled' ? preview.value.data.data : null;
     const savedPatch: ConfigPatchState | null = patchState.status === 'fulfilled' ? patchState.value.data.data : null;
@@ -52,7 +54,7 @@ export default function Configuration() {
     setDiff(previewStale ? null : candidate);
     if (previewStale) setPatchError('补丁草案在预览期间已变化，请重新拉取对比');
     if (preview.status === 'rejected') setPatchError(errorMessage(preview.reason, '候选配置预览失败'));
-    if (deployment.status === 'fulfilled') {
+    if (deployment.status === 'fulfilled' && deployment.value) {
       setPlatform(deployment.value.data.data.platform);
       setGatewayEnabled(deployment.value.data.data.enabled);
     }
@@ -61,7 +63,7 @@ export default function Configuration() {
     const failed = [patchState, deployment, history].find((result) => result.status === 'rejected');
     if (failed?.status === 'rejected') setError(errorMessage(failed.reason, '配置预览失败'));
     setBusy('');
-  }, []);
+  }, [desktop]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const editPatch = (value: string | null) => {

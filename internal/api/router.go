@@ -50,6 +50,8 @@ func generateRandomSecret(length int) string {
 // Server API 服务器
 type Server struct {
 	platform          string
+	desktop           bool
+	desktopStopping   bool // guarded by operationMu
 	gateway           gatewayController
 	writeMu           sync.Mutex
 	auth              *authManager
@@ -88,6 +90,10 @@ type Server struct {
 
 // NewServer 创建 API 服务器
 func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, launchdManager *daemon.LaunchdManager, systemdManager *daemon.SystemdManager, sbmPath string, port int, version string) *Server {
+	return newServer(store, processManager, launchdManager, systemdManager, sbmPath, port, version, nil)
+}
+
+func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, launchdManager *daemon.LaunchdManager, systemdManager *daemon.SystemdManager, sbmPath string, port int, version string, desktopAuth *authManager) *Server {
 	gin.SetMode(gin.ReleaseMode)
 
 	// 创建内核管理器
@@ -96,6 +102,7 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	s := &Server{
 		store:             store,
 		platform:          runtime.GOOS,
+		desktop:           desktopAuth != nil,
 		gateway:           gateway.NewClient(gateway.DefaultSocket),
 		processManager:    processManager,
 		launchdManager:    launchdManager,
@@ -112,19 +119,23 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	s.subService = service.NewSubscriptionService(store, s.subscriptionProxyURL)
 	s.scheduler = service.NewScheduler(store, s.subService)
 
-	s.auth, _ = newAuth(store.GetDataDir())
-	if tokens, err := newAgentTokenStore(store.GetDataDir()); err == nil {
-		s.agentTokens = tokens
+	if s.desktop {
+		s.auth = desktopAuth
 	} else {
-		logger.Printf("Agent 令牌不可用: %v", err)
+		s.auth, _ = newAuth(store.GetDataDir())
+		if tokens, err := newAgentTokenStore(store.GetDataDir()); err == nil {
+			s.agentTokens = tokens
+		} else {
+			logger.Printf("Agent 令牌不可用: %v", err)
+		}
+		s.agent = newAgentManager(store.GetDataDir())
+		if s.agent.err != nil {
+			logger.Printf("Agent 变更日志不可用，已暂停配置写入: %v", s.agent.err)
+		}
+		s.auditLog = newAuditLog(filepath.Join(store.GetDataDir(), "agent"))
+		s.agentClients = newAgentClientCache(store.GetDataDir(), sbmPath, version, func() string { return store.GetSettings().GithubProxy })
+		s.updater = newSelfUpdater(version)
 	}
-	s.agent = newAgentManager(store.GetDataDir())
-	if s.agent.err != nil {
-		logger.Printf("Agent 变更日志不可用，已暂停配置写入: %v", s.agent.err)
-	}
-	s.auditLog = newAuditLog(filepath.Join(store.GetDataDir(), "agent"))
-	s.agentClients = newAgentClientCache(store.GetDataDir(), sbmPath, version, func() string { return store.GetSettings().GithubProxy })
-	s.updater = newSelfUpdater(version)
 	s.execSelf = syscall.Exec
 	s.fetchSubscription = s.subService.Fetch
 	s.bootID = readBootID
@@ -134,7 +145,17 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		if err := s.recoverConfigPatchPublication(); err != nil {
 			return fmt.Errorf("补丁发布尚未恢复: %w", err)
 		}
-		return processManager.InstallKernel(candidate)
+		if s.desktopStopping {
+			return fmt.Errorf("桌面应用正在退出")
+		}
+		_, statErr := os.Stat(kernelManager.GetBinPath())
+		if err := processManager.InstallKernel(candidate); err != nil {
+			return err
+		}
+		if s.desktop && os.IsNotExist(statErr) {
+			return s.startInstalledDesktopCore()
+		}
+		return nil
 	})
 	// 设置调度器的更新回调
 	s.scheduler.SetWriteGuard(&s.writeMu)
@@ -148,14 +169,18 @@ func NewServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 // StartScheduler 启动定时任务调度器
 func (s *Server) StartScheduler() {
 	s.scheduler.Start()
-	s.startGatewayClientObservation()
-	s.updater.run(func() bool { return !s.store.GetSettings().UpdateCheckDisabled }, func() string { return s.store.GetSettings().GithubProxy })
+	if !s.desktop {
+		s.startGatewayClientObservation()
+		s.updater.run(func() bool { return !s.store.GetSettings().UpdateCheckDisabled }, func() string { return s.store.GetSettings().GithubProxy })
+	}
 }
 
 // StopScheduler 停止定时任务调度器
 func (s *Server) StopScheduler() {
-	s.updater.shutdown()
-	s.stopGatewayClientObservation()
+	if !s.desktop {
+		s.updater.shutdown()
+		s.stopGatewayClientObservation()
+	}
 	s.scheduler.Stop()
 }
 
@@ -164,10 +189,12 @@ func (s *Server) setupRoutes() {
 	s.router.Use(s.recoverRequest, s.securityBoundary)
 	s.router.SetTrustedProxies(nil)
 	s.router.GET("/api/auth/status", s.authStatus)
-	s.router.POST("/api/auth/setup", s.login)
-	s.router.POST("/api/auth/login", s.login)
-	s.router.POST("/api/auth/logout", s.logout)
-	s.setupAgentRoutes()
+	if !s.desktop {
+		s.router.POST("/api/auth/setup", s.login)
+		s.router.POST("/api/auth/login", s.login)
+		s.router.POST("/api/auth/logout", s.logout)
+		s.setupAgentRoutes()
+	}
 
 	// API 路由组
 	api := s.router.Group("/api", s.requireAuth, func(c *gin.Context) {
@@ -187,11 +214,15 @@ func (s *Server) setupRoutes() {
 		c.Next()
 	})
 	{
-		api.POST("/auth/password", s.changePassword)
-		s.setupAgentAdminRoutes(api)
+		if !s.desktop {
+			api.POST("/auth/password", s.changePassword)
+			s.setupAgentAdminRoutes(api)
+			s.setupUpdateRoutes(api)
+			s.setupDaemonRoutes(api)
+			api.PUT("/settings/auto-start", s.updateCoreAutoStart)
+		}
 		s.setupRuntimeRoutes(api)
 		s.setupDeploymentRoutes(api)
-		s.setupUpdateRoutes(api)
 		api.GET("/dns/queries", s.getDNSQueries)
 		api.GET("/dns/queries/export", s.exportDNSQueries)
 		api.PUT("/dns/queries/settings", s.updateDNSQuerySettings)
@@ -242,7 +273,6 @@ func (s *Server) setupRoutes() {
 		// 设置
 		api.GET("/settings", s.getSettings)
 		api.PUT("/settings", s.updateSettings)
-		api.PUT("/settings/auto-start", s.updateCoreAutoStart)
 
 		// 系统 hosts
 		api.GET("/system-hosts", s.getSystemHosts)
@@ -258,24 +288,6 @@ func (s *Server) setupRoutes() {
 		api.POST("/service/stop", s.stopService)
 		api.POST("/service/restart", s.restartService)
 		api.POST("/service/reload", s.reloadService)
-
-		// launchd 管理
-		api.GET("/launchd/status", s.getLaunchdStatus)
-		api.POST("/launchd/install", s.installLaunchd)
-		api.POST("/launchd/uninstall", s.uninstallLaunchd)
-		api.POST("/launchd/restart", s.restartLaunchd)
-
-		// systemd 管理
-		api.GET("/systemd/status", s.getSystemdStatus)
-		api.POST("/systemd/install", s.installSystemd)
-		api.POST("/systemd/uninstall", s.uninstallSystemd)
-		api.POST("/systemd/restart", s.restartSystemd)
-
-		// 统一守护进程管理（自动判断系统）
-		api.GET("/daemon/status", s.getDaemonStatus)
-		api.POST("/daemon/install", s.installDaemon)
-		api.POST("/daemon/uninstall", s.uninstallDaemon)
-		api.POST("/daemon/restart", s.restartDaemon)
 
 		// 系统监控
 		api.GET("/monitor/system", s.getSystemInfo)
@@ -318,12 +330,31 @@ func (s *Server) setupRoutes() {
 		// 处理根路径和所有未匹配的路由（SPA 支持）；入口页不缓存，升级后立即加载新资源。
 		indexHTML, _ := fs.ReadFile(distFS, "index.html")
 		serveIndex := func(c *gin.Context) {
+			if s.desktop && strings.HasPrefix(c.Request.URL.Path, "/api/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			c.Header("Cache-Control", "no-cache")
 			c.Data(http.StatusOK, "text/html; charset=utf-8", indexHTML)
 		}
 		s.router.GET("/", serveIndex)
 		s.router.NoRoute(serveIndex)
 	}
+}
+
+func (s *Server) setupDaemonRoutes(api *gin.RouterGroup) {
+	api.GET("/launchd/status", s.getLaunchdStatus)
+	api.POST("/launchd/install", s.installLaunchd)
+	api.POST("/launchd/uninstall", s.uninstallLaunchd)
+	api.POST("/launchd/restart", s.restartLaunchd)
+	api.GET("/systemd/status", s.getSystemdStatus)
+	api.POST("/systemd/install", s.installSystemd)
+	api.POST("/systemd/uninstall", s.uninstallSystemd)
+	api.POST("/systemd/restart", s.restartSystemd)
+	api.GET("/daemon/status", s.getDaemonStatus)
+	api.POST("/daemon/install", s.installDaemon)
+	api.POST("/daemon/uninstall", s.uninstallDaemon)
+	api.POST("/daemon/restart", s.restartDaemon)
 }
 
 // ==================== 订阅 API ====================
@@ -752,6 +783,9 @@ func (s *Server) updateSettings(c *gin.Context) {
 	// 独立保存的开关不受常规设置表单覆盖。
 	settings.UpdateCheckDisabled = previous.UpdateCheckDisabled
 	settings.AutoStartSingBox = previous.AutoStartSingBox
+	if s.desktop {
+		settings.WebPort = previous.WebPort
+	}
 	if settings.DeploymentRole != previous.DeploymentRole || !reflect.DeepEqual(settings.Gateway, previous.Gateway) {
 		c.JSON(400, gin.H{"error": "请从部署与网关页面保存角色并显式应用"})
 		return
@@ -905,6 +939,9 @@ func (s *Server) autoApplyChange() (string, error) {
 
 // StartConfiguredCore 在启动恢复完成后按设置启动已应用的配置。
 func (s *Server) StartConfiguredCore() error {
+	if s.desktop {
+		return s.startDesktopCore()
+	}
 	settings := s.store.GetSettings()
 	if !settings.AutoStartSingBox || s.processManager.IsRunning() {
 		return nil
@@ -944,6 +981,14 @@ func (s *Server) getServiceStatus(c *gin.Context) {
 func (s *Server) startService(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
+	if s.desktop {
+		if err := s.startInstalledDesktopCore(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"message": "服务已启动"})
+		return
+	}
 	if s.store.GetSettings().DeploymentRole == "gateway" {
 		if err := s.applyManagedConfig(); err != nil {
 			c.JSON(400, gin.H{"error": err.Error()})

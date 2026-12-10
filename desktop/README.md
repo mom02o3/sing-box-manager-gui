@@ -1,22 +1,26 @@
 # SingBox Manager 桌面版（sbm-gui）
 
-管理器 `sbm` 和桌面客户端 `sbm-gui` 是两个独立构建产物。`sbm` 仍通过仓库根目录的 `build.sh` 构建，`sbm-gui` 在本目录构建。
+命令行版 `sbm` 由仓库根目录的 `build.sh` 构建。桌面版 `sbm-gui` 在本目录构建，自带 `sbm` 和管理面板。
 
-先按项目的部署说明启动本机 `sbm`。桌面窗口直接打开 `http://127.0.0.1:9090`，使用已有面板的登录、设置和实时日志。首次使用按面板提示从 `sbm` 数据目录读取初始化令牌。关闭桌面窗口后，`sbm` 和 sing-box 继续运行。
+打开桌面应用即可进入面板。应用在本机回环端口启动专用管理器并建立临时会话。首次打开时，管理器自动下载 sing-box 稳定版、生成初始配置并启动内核。后续启动使用已应用的配置。退出桌面应用时，专用管理器和内核一起退出。
 
-在仓库根目录运行以下命令。需要 Go 1.27.3 或更高版本。
+桌面版使用独立的 `singbox-manager-desktop` 目录。macOS 位于 `~/Library/Application Support/`，Windows 位于 `%APPDATA%`，Linux 位于 `$XDG_CONFIG_HOME`（通常是 `~/.config`）。首次启动默认使用本机混合代理端口 `12080` 和内核控制端口 `19091`，TUN 和预设远程规则组默认关闭。
+
+## 构建与调试
+
+需要 Go 1.27.3 或更高版本。先在仓库根目录安装现有前端依赖，再构建桌面应用。
 
 ```sh
+pnpm --dir web install --frozen-lockfile
 cd desktop
-go run .
+go tool mygo build
 ```
 
-如果 `sbm` 使用其他本机 HTTP 端口，传入 `-port`，例如 `go run . -port 19090`。
-
-在 macOS 上可以构建可双击打开的应用包。输出位于 `desktop/dist/`。
+MyGo 会先将现有前端嵌入各平台的 `sbm`，再把相应的二进制放进桌面包。产物位于 `desktop/dist/`。本地调试可用 `-data` 指定临时目录。
 
 ```sh
-go tool mygo build -skip-dmg
+go run ./cmd/stage
+go run . -data /path/to/test-data
 ```
 
 ## MyGo 模板

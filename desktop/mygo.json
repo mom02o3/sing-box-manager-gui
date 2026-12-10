@@ -4,6 +4,8 @@
   "identifier": "io.github.mom02o3.sing-box-manager-gui",
   "version": "0.1.0",
   "out": "dist",
+  "buildCommand": "go run ./cmd/stage",
+  "bindings": ".mygo/bindings.ts",
   "macos": {
     "minimumSystemVersion": "13.0",
     "infoPlist": {

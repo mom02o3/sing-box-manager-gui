@@ -4,9 +4,10 @@ import { Button, Input, Spinner } from '@nextui-org/react';
 import { LockKeyhole } from 'lucide-react';
 import { authApi, errorMessage } from '../api';
 import { useStore } from '../store';
+import { DesktopMode } from '../store/desktopMode';
 import { createLogSession, LogSessionContext } from '../store/logSession';
 
-interface AuthStatus { authenticated: boolean; setup_required: boolean }
+interface AuthStatus { authenticated: boolean; setup_required: boolean; desktop?: boolean }
 
 function AuthenticatedContent({ children }: { children: ReactNode }) {
   const [logSession] = useState(createLogSession);
@@ -31,7 +32,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
     const unauthorized = () => {
-      setStatus((previous) => ({ authenticated: false, setup_required: previous?.setup_required ?? false }));
+      setStatus((previous) => ({ ...previous, authenticated: false, setup_required: previous?.setup_required ?? false }));
       // 退出后清除包含订阅和节点的内存状态，不将密码写入 Web Storage。
       useStore.setState({ settings: null, subscriptions: [], manualNodes: [], filters: [], rules: [], ruleGroups: [], serviceStatus: null, countryGroups: [], systemInfo: null });
     };
@@ -67,7 +68,12 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   };
 
-  if (status?.authenticated) return <AuthenticatedContent>{children}</AuthenticatedContent>;
+  if (status?.authenticated) return <DesktopMode value={status.desktop === true}><AuthenticatedContent>{children}</AuthenticatedContent></DesktopMode>;
+  if (status?.desktop) return (
+    <main className="min-h-screen flex items-center justify-center bg-[#070709] text-white">
+      <p role="status">桌面会话不可用，请重新打开 SingBox Manager。</p>
+    </main>
+  );
   return (
     <main className="min-h-screen bg-[#070709] bg-grid-tech flex items-center justify-center p-6 text-[#ededed]">
       <div className="w-full max-w-md rounded-[4px] border border-white/[0.12] bg-[#0b0c10] shadow-[0_20px_60px_rgba(0,0,0,0.9)] overflow-hidden">
