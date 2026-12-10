@@ -2,6 +2,8 @@
   "name": "SingBox Manager",
   "slug": "sbm-gui",
   "identifier": "io.github.mom02o3.sing-box-manager-gui",
+  "version": "0.1.0",
+  "out": "dist",
   "macos": {
     "minimumSystemVersion": "13.0",
     "infoPlist": {
