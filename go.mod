@@ -1,8 +1,6 @@
 module github.com/xiaobei/singbox-manager
 
-go 1.23.0
-
-toolchain go1.24.10
+go 1.27.3
 
 require (
 	github.com/evanphx/json-patch/v5 v5.9.11

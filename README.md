@@ -330,7 +330,7 @@ This lists the main files, not an exhaustive inventory. Configuration / import b
 
 ### Requirements
 
-- Go 1.23.0+ (module requirement; `go.mod` selects toolchain `go1.24.10`)
+- Go 1.27.3 or later
 - Node.js 20.x (20.9+) or 22+, with npm or pnpm (for building frontend)
 - sing-box (auto-downloaded or manual installation)
 - Linux home-network modes require sing-box 1.14 or a newer supported 1.x release, the privileged helper, and the system tools listed in the [gateway guide](docs/linux-gateway.md#初始化); the target core must pass configuration validation
@@ -660,7 +660,7 @@ curl -fsSL 'http://192.168.50.142:9090/agent/setup.sh' | sh
 
 ### 环境要求
 
-- Go 1.23.0+（模块要求，`go.mod` 指定工具链 `go1.24.10`）
+- Go 1.27.3 或更高版本
 - Node.js 20.x（20.9+）或 22+，以及 npm 或 pnpm（用于构建前端）
 - sing-box（可自动下载或手动安装）
 - Linux 家庭接入要求 sing-box 1.14 或更新且受支持的 1.x 版本、特权 helper 及[网关文档](docs/linux-gateway.md#初始化)所列系统工具，生成配置仍需通过目标内核校验

@@ -1,5 +1,7 @@
 # Mac mini / macOS 部署
 
+使用 Go 1.27.3 构建的管理器需要 macOS 13 Ventura 或更高版本。参见 [Go 1.27 发布说明](https://go.dev/doc/go1.27#darwin)。
+
 Mac mini 的硬件可以承载两种部署：原生 macOS 运行单机代理，或在 Linux 虚拟机中运行家庭网关。程序支持 macOS，并不表示 Linux 的 nftables、策略路由和 TProxy 接管方式也能直接迁移到 macOS。
 
 | 需求 | 原生 macOS | Linux 虚拟机 |
