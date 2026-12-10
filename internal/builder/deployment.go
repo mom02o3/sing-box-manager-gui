@@ -22,7 +22,7 @@ func (b *ConfigBuilder) validate() error {
 	if err := storage.ValidateSettings(b.settings); err != nil {
 		return err
 	}
-	if b.platform == "windows" && b.settings.DeploymentRole == "desktop" && b.settings.TunEnabled {
+	if b.platform == "windows" && b.settings.DeploymentRole == "desktop" && b.settings.TunEnabled && !b.windowsDesktopTun {
 		return fmt.Errorf("Windows 单机版使用 HTTP/SOCKS5 代理，请关闭 TUN")
 	}
 	if b.settings.DeploymentRole == "gateway" {

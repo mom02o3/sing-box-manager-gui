@@ -8,9 +8,10 @@ package tuncap
 // Capability 描述当前进程创建 TUN 的能力。
 // 不可用时用 Reason 说明原因，Hint 给出可执行的修复建议（可能为空）。
 type Capability struct {
-	Available bool   `json:"available"`
-	Reason    string `json:"reason,omitempty"`
-	Hint      string `json:"hint,omitempty"`
+	Available    bool   `json:"available"`
+	Reason       string `json:"reason,omitempty"`
+	Hint         string `json:"hint,omitempty"`
+	CanAuthorize bool   `json:"can_authorize,omitempty"`
 }
 
 // Detect 判断当前进程能否创建 TUN 并接管路由。

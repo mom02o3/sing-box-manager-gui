@@ -70,6 +70,9 @@ func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.Confi
 	settings := data.Settings
 	b := builder.NewConfigBuilder(settings, data.EnabledNodes(), data.Filters, data.Rules, data.RuleGroups).
 		WithPlatform(s.platform).WithCustomRuleSets(data.CustomRuleSets)
+	if s.desktop {
+		b.WithWindowsDesktopTun()
+	}
 	if version, err := s.processManager.Version(); err == nil {
 		b.WithSingBoxVersion(version)
 	} else if preview && settings.DeploymentRole == "gateway" {

@@ -1,4 +1,6 @@
-# Windows 单机部署
+# Windows CLI 单机部署
+
+需要通过桌面应用使用 TUN 时，请参阅 [Windows 桌面版 TUN](../desktop/README.md#windows-tun)。
 
 Windows 10 / 11 的 x64 和 ARM64 版本提供本机 HTTP / SOCKS5 混合代理，可在浏览器中管理订阅、规则、内核和日志。使用当前用户运行即可。
 

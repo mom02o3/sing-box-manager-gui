@@ -26,6 +26,8 @@ Mac mini 的硬件可以承载两种部署：原生 macOS 运行单机代理，�
 
 ## 本机 TUN 与后台启动
 
+macOS 桌面应用可从设置页请求系统管理员授权，参见 [Linux 和 macOS 桌面 TUN](../desktop/README.md#linux-和-macos-tun)。下文的 root 启动方式适用于 CLI。
+
 TUN 用于接管这台 Mac 自身的流量，不能代替本项目的 Linux 家庭网关。macOS 创建 TUN 和配置路由需要相应权限；当前用户级 LaunchAgent 不会自动赋予 root 权限。没有 root 权限时，设置页的 TUN 开关会置灰并说明原因，以普通用户启动时已保存的开启状态会被改回关闭；无权限时也应检查启动日志，不能以“launchd 已安装”判断 TUN 已工作。
 
 Tailscale、其他 VPN、已有系统代理和 IPv6 路由可能影响实际路径。共存时需在目标机器上分别验证代理出口、内网访问和连接来源。当前版本的 macOS 验证覆盖真实内核的 mixed 代理、连接控制、配置检查及重启恢复；未将 macOS TUN、Tailscale 共存或家庭透明接管当作已经真机验收的功能。

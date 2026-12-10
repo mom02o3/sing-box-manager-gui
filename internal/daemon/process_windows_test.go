@@ -3,9 +3,11 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/xiaobei/singbox-manager/internal/kernel"
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsInstallKernelAndRestart(t *testing.T) {
@@ -33,6 +35,23 @@ func TestWindowsInstallKernelAndRestart(t *testing.T) {
 	}
 	if filepath.Ext(pm.singboxPath) != ".exe" {
 		t.Fatal("Windows core binary path is missing the exe extension")
+	}
+}
+
+func TestWindowsDesktopTunCanCheckWithoutAuthorizingStartup(t *testing.T) {
+	pm := newHelperManager(t)
+	pm.desktop = true
+	config := []byte(`{"inbounds":[{"type":"tun"}]}`)
+	if err := pm.CheckConfig(config); err != nil {
+		t.Fatalf("TUN config check failed: %v", err)
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		if err := os.WriteFile(pm.configPath, config, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := pm.Start(); err == nil || !strings.Contains(err.Error(), "授权 TUN") {
+			t.Fatalf("TUN startup without authorization returned %v", err)
+		}
 	}
 }
 

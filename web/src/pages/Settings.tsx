@@ -1,6 +1,6 @@
 import { errorMessage } from '../api';
 import { useDesktopMode } from '../store/desktopMode';
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import {
   Input,
   Button,
@@ -55,6 +55,7 @@ function randomSecret() {
 
 interface TunCapability {
   available: boolean;
+  can_authorize?: boolean;
   reason?: string;
   hint?: string;
 }
@@ -82,13 +83,14 @@ interface GithubRelease {
 }
 
 export default function Settings() {
-	const desktop = useDesktopMode();
+  const desktop = useDesktopMode();
   const { settings, fetchSettings, updateSettings, backupPendingApply } = useStore();
   const [formData, setFormData] = useState<SettingsType | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<{ installed: boolean; running: boolean; supported: boolean } | null>(null);
 
   // 内核相关状态
   const [kernelInfo, setKernelInfo] = useState<KernelInfo | null>(null);
+  const [requestingTunAuthorization, setRequestingTunAuthorization] = useState(false);
   const [releases, setReleases] = useState<GithubRelease[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<string>('');
   const [showDownloadModal, setShowDownloadModal] = useState(false);
@@ -110,12 +112,21 @@ export default function Settings() {
   const [coreAutoStart, setCoreAutoStart] = useState<boolean | null>(null);
   const [savingCoreAutoStart, setSavingCoreAutoStart] = useState(false);
 
+  const fetchKernelInfo = useCallback(async () => {
+    try {
+      const res = await kernelApi.getInfo();
+      setKernelInfo(res.data.data);
+    } catch (error) {
+      toast.error(errorMessage(error, '请求失败，请检查管理服务'));
+    }
+  }, []);
+
   useEffect(() => {
     fetchSettings();
     if (!desktop) fetchDaemonStatus();
     fetchKernelInfo();
     fetchSystemHosts();
-  }, [desktop, fetchSettings]);
+  }, [desktop, fetchSettings, fetchKernelInfo]);
 
   useEffect(() => {
     if (settings) {
@@ -126,12 +137,24 @@ export default function Settings() {
   // 能力探测确认无法建 TUN 时，本地表单同步为关闭，避免把一个必然失败的值提交上去。
   // 探测请求本身失败（没有 tun 字段）时保持用户设置不动。
   useEffect(() => {
-    if (!kernelInfo?.tun || kernelInfo.tun.available) return;
+    if (desktop || !kernelInfo?.tun || kernelInfo.tun.available) return;
     setFormData((current) => (current && current.tun_enabled && current.deployment_role !== 'gateway'
       ? { ...current, tun_enabled: false }
       : current));
     // settings 也要作为依赖：内核信息可能先于设置返回，否则表单加载后会再次带上已置灰的 TUN。
-  }, [kernelInfo, settings]);
+  }, [desktop, kernelInfo, settings]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    const syncTrayTun = (event: Event) => {
+      const enabled: unknown = (event as CustomEvent).detail;
+      if (typeof enabled !== 'boolean') return;
+      setFormData((current) => current && { ...current, tun_enabled: enabled });
+      void fetchKernelInfo();
+    };
+    window.addEventListener('sbm:desktop-tun-changed', syncTrayTun);
+    return () => window.removeEventListener('sbm:desktop-tun-changed', syncTrayTun);
+  }, [desktop, fetchKernelInfo]);
 
   useEffect(() => {
     return () => {
@@ -140,15 +163,6 @@ export default function Settings() {
       }
     };
   }, []);
-
-  const fetchKernelInfo = async () => {
-    try {
-      const res = await kernelApi.getInfo();
-      setKernelInfo(res.data.data);
-    } catch (error) {
-      toast.error(errorMessage(error, '请求失败，请检查管理服务'));
-    }
-  };
 
   const fetchSystemHosts = async () => {
     try {
@@ -309,13 +323,29 @@ export default function Settings() {
     if (formData) {
       setSaving(true);
       try {
-        await updateSettings({ ...formData, tun_enabled: formData.tun_enabled && kernelInfo?.tun?.available === true });
+        await updateSettings({
+          ...formData,
+          tun_enabled: formData.tun_enabled && (desktop || kernelInfo?.tun?.available === true),
+        });
         toast.success('设置已持久化保存');
       } catch (error) {
         toast.error(errorMessage(error, '保存设置失败'));
       } finally {
         setSaving(false);
       }
+    }
+  };
+
+  const handleTunAuthorization = async () => {
+    setRequestingTunAuthorization(true);
+    try {
+      await kernelApi.authorizeDesktopTun();
+      await fetchKernelInfo();
+      toast.success('已获得 TUN 权限');
+    } catch (error) {
+      toast.info(errorMessage(error, '无法请求系统授权'));
+    } finally {
+      setRequestingTunAuthorization(false);
     }
   };
 
@@ -426,9 +456,10 @@ export default function Settings() {
     );
   }
 
-  // 开关能否交互只由后端能力探测决定：Windows、无 CAP_NET_ADMIN、未以 root 运行都在这里统一置灰。
   const tunCapability = kernelInfo?.tun;
   const tunAvailable = tunCapability?.available === true;
+  const canRequestTunAuthorization = desktop && !tunAvailable && tunCapability?.can_authorize === true;
+  const canDisableSavedTun = desktop && formData.tun_enabled;
 
   return (
     <div className="space-y-6">
@@ -669,16 +700,27 @@ export default function Settings() {
                       ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
                       : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'}
                 </p>
-                {formData.deployment_role !== 'gateway' && !tunAvailable && (
+                {formData.deployment_role !== 'gateway' && !tunAvailable && !canRequestTunAuthorization && (
                   <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
                     {tunCapability?.hint || '以 root 运行管理器，或为该内核补足创建 TUN 的权限后再开启'}
                   </p>
                 )}
+                {canRequestTunAuthorization && (
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    className="mt-2"
+                    isLoading={requestingTunAuthorization}
+                    onPress={handleTunAuthorization}
+                  >
+                    {kernelInfo?.os === 'windows' ? '请求 Windows 授权' : '请求系统授权'}
+                  </Button>
+                )}
               </div>
               <Switch
                 size="sm"
-                isDisabled={formData.deployment_role === 'gateway' || !tunAvailable}
-                isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled && tunAvailable}
+                isDisabled={formData.deployment_role === 'gateway' || (!tunAvailable && !canDisableSavedTun)}
+                isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled && (tunAvailable || desktop)}
                 onValueChange={(enabled) => setFormData({ ...formData, tun_enabled: enabled })}
                 classNames={{
                   wrapper: 'group-data-[selected=true]:bg-[#ff5722]',

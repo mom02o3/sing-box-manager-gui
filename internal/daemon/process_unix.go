@@ -21,9 +21,11 @@ func detachProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func checkPlatformConfig(string) error { return nil }
+func (pm *ProcessManager) checkPlatformConfig(string) error { return nil }
 
-func validatePlatformConfig([]byte) error { return nil }
+func (pm *ProcessManager) validatePlatformConfig([]byte) error { return nil }
+
+func (pm *ProcessManager) prepareCoreProcess(cmd *exec.Cmd) { detachProcess(cmd) }
 
 func inspectProcess(pid int) (processIdentity, error) {
 	if pid <= 0 {

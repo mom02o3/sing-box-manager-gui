@@ -104,6 +104,24 @@ func TestDesktopPreservesMacTUNAndNoLinuxOperations(t *testing.T) {
 		t.Fatal("unexpected LAN bind")
 	}
 }
+
+func TestWindowsTunRequiresDesktopApp(t *testing.T) {
+	settings := storage.DefaultSettings()
+	settings.TunEnabled = true
+	b := NewConfigBuilder(settings, nil, nil, nil, nil).WithPlatform("windows")
+	if _, err := b.Build(); err == nil {
+		t.Fatal("Windows CLI built a TUN configuration")
+	}
+	config, err := b.WithWindowsDesktopTun().Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Inbounds) != 2 || config.Inbounds[0].Type != "mixed" ||
+		config.Inbounds[1].Type != "tun" || !config.Inbounds[1].AutoRoute ||
+		config.Inbounds[1].AutoRedirect || !config.Route.AutoDetectInterface {
+		t.Fatalf("unexpected Windows desktop TUN configuration: %+v", config.Inbounds)
+	}
+}
 func TestStrictProxyRejectsDirectInNestedSelector(t *testing.T) {
 	s := gatewaySettings()
 	s.DeviceGroups = []storage.DeviceGroup{{ID: "s", Policy: "strict", Outbound: "Final"}}

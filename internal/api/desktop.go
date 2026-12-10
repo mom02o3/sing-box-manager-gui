@@ -1,14 +1,63 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/daemon"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
+
+// DesktopTunNeedsAuthorization opens the authorization control for an existing TUN setup.
+func (s *Server) DesktopTunNeedsAuthorization() bool {
+	if !s.desktop {
+		return false
+	}
+	capability := s.tunCap()
+	if capability.Available || !capability.CanAuthorize {
+		return false
+	}
+	settings := s.store.GetSettings()
+	if settings.TunEnabled {
+		return true
+	}
+	raw, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
+	return err == nil && hasTunInbound(raw)
+}
+
+func (s *Server) authorizeDesktopTun(c *gin.Context) {
+	manager, ok := s.processManager.(*daemon.ProcessManager)
+	if !ok {
+		c.JSON(400, gin.H{"error": "桌面 TUN 授权不可用"})
+		return
+	}
+	s.operationMu.Lock()
+	defer s.operationMu.Unlock()
+	if s.desktopStopping {
+		c.JSON(409, gin.H{"error": "桌面应用正在退出"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
+	defer cancel()
+	if err := manager.AuthorizeDesktopTun(ctx); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	response := gin.H{"message": "TUN 已获得系统授权"}
+	settings := s.store.GetSettings()
+	raw, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
+	if err == nil && hasTunInbound(raw) {
+		if err := s.startInstalledDesktopCore(); err != nil {
+			response["warning"] = fmt.Sprintf("已获得授权，启动已应用的 TUN 配置失败: %v", err)
+		}
+	}
+	c.JSON(200, response)
+}
 
 func NewDesktopServer(store *storage.JSONStore, processManager *daemon.ProcessManager, sbmPath string, port int, version, session string) *Server {
 	hash := sha256.Sum256([]byte(session))
@@ -38,11 +87,11 @@ func (s *Server) startInstalledDesktopCore() error {
 		return nil
 	}
 	settings := s.store.GetSettings()
-	if settings.ClashAPIPort > 0 && settings.ClashAPISecret == "" {
-		settings.ClashAPISecret = generateRandomSecret(32)
-		if settings.ClashAPISecret == "" {
-			return fmt.Errorf("无法生成控制接口密钥")
-		}
+	previousSecret := settings.ClashAPISecret
+	if err := ensureDesktopControlSecret(settings); err != nil {
+		return err
+	}
+	if previousSecret != settings.ClashAPISecret {
 		if err := s.store.UpdateSettings(settings); err != nil {
 			return err
 		}
@@ -61,6 +110,16 @@ func (s *Server) startInstalledDesktopCore() error {
 		return err
 	}
 	logger.Printf("已随桌面应用启动 sing-box")
+	return nil
+}
+
+func ensureDesktopControlSecret(settings *storage.Settings) error {
+	if settings.ClashAPIPort > 0 && settings.ClashAPISecret == "" {
+		settings.ClashAPISecret = generateRandomSecret(32)
+		if settings.ClashAPISecret == "" {
+			return fmt.Errorf("无法生成控制接口密钥")
+		}
+	}
 	return nil
 }
 

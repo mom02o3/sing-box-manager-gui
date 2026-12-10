@@ -169,6 +169,7 @@ export const manualNodeApi = {
 
 // 内核管理 API
 export const kernelApi = {
+  authorizeDesktopTun: () => api.post('/desktop/tun/authorize', {}, { timeout: 155000 }),
   getInfo: () => api.get('/kernel/info'),
   getReleases: () => api.get('/kernel/releases'),
   download: (version: string) => api.post('/kernel/download', { version }),

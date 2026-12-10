@@ -24,6 +24,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/fileutil"
 	"github.com/xiaobei/singbox-manager/internal/kernel"
 	"github.com/xiaobei/singbox-manager/internal/logger"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 )
 
 // processIdentity 既校验实例参数，也记录启动时间以拒绝复用的 PID。
@@ -34,11 +35,13 @@ type processIdentity struct {
 	Config     string `json:"config"`
 	Directory  string `json:"directory"`
 	ConfigHash string `json:"config_hash,omitempty"`
+	desktopTun bool
 }
 
 // ProcessManager 的 opMu 覆盖完整生命周期/应用事务，mu 仅保护进程状态。
 type ProcessManager struct {
 	singboxPath, configPath, dataDir, pidFile string
+	desktop                                   bool
 	opMu                                      sync.RWMutex
 	mu                                        sync.RWMutex
 	identity                                  processIdentity
@@ -48,6 +51,8 @@ type ProcessManager struct {
 	versionMu                                 sync.Mutex
 	versionKey                                versionKey
 	versionOut                                string
+
+	tunSession desktopTunSession // guarded by opMu
 }
 
 // versionKey 标识内核二进制；替换或更新文件后自动失效，避免状态轮询反复启动子进程。
@@ -62,6 +67,12 @@ func NewProcessManager(singboxPath, configPath, dataDir string) *ProcessManager 
 	pm := &ProcessManager{singboxPath: absolutePath(singboxPath), configPath: absolutePath(configPath), dataDir: absolutePath(dataDir), maxLogs: 1000, healthWindow: time.Second, healthTimeout: 30 * time.Second, inspect: inspectProcess}
 	pm.pidFile = filepath.Join(pm.dataDir, "singbox.pid")
 	pm.recoverProcess()
+	return pm
+}
+
+func NewDesktopProcessManager(singboxPath, configPath, dataDir string) *ProcessManager {
+	pm := NewProcessManager(singboxPath, configPath, dataDir)
+	pm.desktop = true
 	return pm
 }
 
@@ -109,6 +120,9 @@ func (id processIdentity) matches(live processIdentity) bool {
 func (pm *ProcessManager) matches(id processIdentity) bool {
 	if id.PID <= 0 {
 		return false
+	}
+	if id.desktopTun {
+		return pm.tunSession != nil && pm.tunSession.pid() == id.PID
 	}
 	live, err := pm.inspect(id.PID)
 	return err == nil && id.matches(live)
@@ -202,17 +216,39 @@ func (pm *ProcessManager) start() error {
 	if err != nil {
 		return fmt.Errorf("读取配置失败: %w", err)
 	}
-	if err := validatePlatformConfig(raw); err != nil {
+	if err := pm.validatePlatformConfig(raw); err != nil {
+		return err
+	}
+	useTunHelper := pm.desktop && desktopTunAuthorizationAvailable() &&
+		configHasTun(raw) && !tuncap.DetectDesktop(pm.singboxPath).Available
+	if useTunHelper && pm.tunSession == nil {
+		return fmt.Errorf("请先在桌面应用中授权 TUN")
+	}
+	if err := pm.checkDesktopTunCandidate(raw); err != nil {
 		return err
 	}
 	cmd := exec.Command(pm.singboxPath, "run", "-c", pm.configPath)
 	cmd.Dir = pm.dataDir
-	detachProcess(cmd)
+	pm.prepareCoreProcess(cmd)
 	output, err := pm.startLogRelay()
 	if err != nil {
 		return fmt.Errorf("启动独立日志转发失败: %w", err)
 	}
 	defer output.Close()
+	if useTunHelper {
+		pid, err := pm.tunSession.start(raw, output)
+		if err != nil {
+			return err
+		}
+		hash := sha256.Sum256(raw)
+		pm.mu.Lock()
+		pm.identity = processIdentity{
+			PID: pid, Created: time.Now().UnixNano(), Executable: pm.singboxPath,
+			Config: pm.configPath, Directory: pm.dataDir, ConfigHash: hex.EncodeToString(hash[:]), desktopTun: true,
+		}
+		pm.mu.Unlock()
+		return nil
+	}
 	cmd.Stdout = output
 	cmd.Stderr = output
 	if err := cmd.Start(); err != nil {
@@ -243,6 +279,13 @@ func (pm *ProcessManager) start() error {
 func (pm *ProcessManager) stop() error {
 	id := pm.currentIdentity()
 	if id.PID == 0 {
+		return nil
+	}
+	if id.desktopTun && pm.tunSession != nil {
+		if err := pm.tunSession.stop(); err != nil {
+			return err
+		}
+		pm.clearIdentity(id)
 		return nil
 	}
 	if !pm.matches(id) {
@@ -343,7 +386,7 @@ func (pm *ProcessManager) SetConfigPath(config string) {
 }
 
 func (pm *ProcessManager) checkPath(binary, config string) error {
-	if err := checkPlatformConfig(config); err != nil {
+	if err := pm.checkPlatformConfig(config); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -376,6 +419,9 @@ func (pm *ProcessManager) checkCandidate(binary string, raw []byte) error {
 	if !json.Valid(raw) {
 		return fmt.Errorf("配置必须是合法 JSON")
 	}
+	if err := pm.checkDesktopTunCandidate(raw); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(pm.configPath), 0700); err != nil {
 		return err
 	}
@@ -397,15 +443,21 @@ func (pm *ProcessManager) checkCandidate(binary string, raw []byte) error {
 
 // ApplyConfig 是手动和自动应用的唯一事务入口。停止状态只验证和落盘，不隐式启动。
 func (pm *ProcessManager) ApplyConfig(raw []byte) error {
-	return pm.applyConfig(raw, true)
+	return pm.applyConfig(raw, true, false)
+}
+
+// ApplyConfigAndStart also activates a stopped core. A startup failure restores
+// the old config and the original stopped state.
+func (pm *ProcessManager) ApplyConfigAndStart(raw []byte) error {
+	return pm.applyConfig(raw, true, true)
 }
 
 // RestoreConfig 恢复发布前的配置，保留发布时写入的上一版本。
 func (pm *ProcessManager) RestoreConfig(raw []byte) error {
-	return pm.applyConfig(raw, false)
+	return pm.applyConfig(raw, false, false)
 }
 
-func (pm *ProcessManager) applyConfig(raw []byte, backup bool) error {
+func (pm *ProcessManager) applyConfig(raw []byte, backup, startStopped bool) error {
 	pm.opMu.Lock()
 	defer pm.opMu.Unlock()
 	if pm.running() && !pm.expected(pm.currentIdentity()) {
@@ -436,10 +488,13 @@ func (pm *ProcessManager) applyConfig(raw []byte, backup bool) error {
 		}
 		return errors.Join(err, removeErr)
 	}
-	if !wasRunning {
+	if !wasRunning && !startStopped {
 		return nil
 	}
-	applyErr := pm.stop()
+	var applyErr error
+	if wasRunning {
+		applyErr = pm.stop()
+	}
 	if applyErr == nil {
 		applyErr = pm.start()
 	}
@@ -461,7 +516,7 @@ func (pm *ProcessManager) applyConfig(raw []byte, backup bool) error {
 	if stopErr != nil {
 		return errors.Join(fmt.Errorf("原配置已恢复，但候选进程停止失败: %w", applyErr), stopErr)
 	}
-	if existed {
+	if existed && wasRunning {
 		if err = pm.start(); err == nil {
 			err = pm.healthy()
 		}
@@ -645,6 +700,9 @@ func (pm *ProcessManager) Version() (string, error) {
 func (pm *ProcessManager) InstallKernel(candidate string) error {
 	pm.opMu.Lock()
 	defer pm.opMu.Unlock()
+	if pm.tunSession != nil && pm.running() && pm.currentIdentity().desktopTun {
+		return fmt.Errorf("请先停止已授权的 TUN 内核，更新内核后重新授权")
+	}
 	if pm.running() && !pm.expected(pm.currentIdentity()) {
 		return fmt.Errorf("实例路径已变更，请先停止原实例后再更新内核")
 	}
@@ -674,6 +732,10 @@ func (pm *ProcessManager) InstallKernel(candidate string) error {
 			return errors.Join(err, recovery)
 		}
 		return err
+	}
+	if pm.tunSession != nil {
+		pm.tunSession.close()
+		pm.tunSession = nil
 	}
 	if !wasRunning {
 		return nil

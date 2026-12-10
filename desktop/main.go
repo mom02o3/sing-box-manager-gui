@@ -13,6 +13,7 @@ import (
 
 const (
 	appName              = "SingBox Manager"
+	desktopDataFolder    = "singbox-manager-desktop"
 	desktopSessionCookie = "sbm_desktop_session"
 )
 
@@ -56,19 +57,23 @@ func run() error {
 				showStartupError(err)
 				return
 			}
-			panel, token, err := manager.waitReady()
+			panel, ready, err := manager.waitReady()
 			if err != nil {
 				showStartupError(err)
 				return
 			}
 			if err := mygo.Cookies.Set(mygo.Cookie{
-				Name: desktopSessionCookie, Value: token, Domain: panel.Hostname(),
+				Name: desktopSessionCookie, Value: ready.Session, Domain: panel.Hostname(),
 				HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
 			}); err != nil {
 				showStartupError(err)
 				return
 			}
-			openPanel(panel, token)
+			initialPath := ""
+			if ready.TunNeedsAuthorization {
+				initialPath = "/settings"
+			}
+			openPanel(panel, ready.Session, initialPath)
 		}()
 	})
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
@@ -83,7 +88,7 @@ func desktopDataDir(override string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "singbox-manager-desktop"), nil
+	return filepath.Join(base, desktopDataFolder), nil
 }
 
 func showStartupError(err error) {
@@ -94,7 +99,7 @@ func showStartupError(err error) {
 	mygo.App.Quit()
 }
 
-func openPanel(panel url.URL, token string) {
+func openPanel(panel url.URL, token, initialPath string) {
 	window := mygo.NewWindow(mygo.WindowOptions{
 		Title:           appName,
 		Width:           1200,
@@ -109,7 +114,9 @@ func openPanel(panel url.URL, token string) {
 	})
 	page := window.Page()
 	loadPanel := func() {
-		if err := page.LoadURL(panel.String()); err != nil {
+		target := panel
+		target.Path = initialPath
+		if err := page.LoadURL(target.String()); err != nil {
 			log.Print(err)
 			mygo.App.Quit()
 		}

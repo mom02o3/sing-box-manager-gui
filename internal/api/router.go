@@ -121,6 +121,9 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	}
 	// 真实能力探测按内核路径生成修复提示；测试可以替换该字段。
 	s.tunCapability = func() tuncap.Capability { return tuncap.Detect(kernelManager.GetBinPath()) }
+	if s.desktop {
+		s.tunCapability = processManager.DesktopTunCapability
+	}
 	s.subService = service.NewSubscriptionService(store, s.subscriptionProxyURL)
 	s.scheduler = service.NewScheduler(store, s.subService)
 
@@ -222,7 +225,11 @@ func (s *Server) setupRoutes() {
 		c.Next()
 	})
 	{
-		if !s.desktop {
+		if s.desktop {
+			api.POST("/desktop/tun/authorize", s.authorizeDesktopTun)
+			api.GET("/desktop/tun", s.getDesktopTun)
+			api.PUT("/desktop/tun", s.setDesktopTun)
+		} else {
 			api.POST("/auth/password", s.changePassword)
 			s.setupAgentAdminRoutes(api)
 			s.setupUpdateRoutes(api)

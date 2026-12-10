@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -110,9 +111,75 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 			}()
 		}})
 	}
+	var tunRevision atomic.Uint64
+	tun := &mygo.MenuItem{
+		ID: "tun", Label: "TUN 模式", Type: mygo.MenuItemCheckbox, Disabled: true,
+		Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+			enabled := item.IsChecked()
+			if busy {
+				item.SetChecked(!enabled)
+				return
+			}
+			tunRevision.Add(1)
+			busy = true
+			for _, control := range controls {
+				control.SetEnabled(false)
+			}
+			go func() {
+				result, err := requestDesktopTun(ctx, panel, token, &enabled)
+				if err == nil {
+					notifyDesktopTunChanged(ctx, window, result.Enabled)
+				}
+				mygo.RunOnMain(func() {
+					busy = false
+					for _, control := range controls {
+						control.SetEnabled(true)
+					}
+					if err == nil {
+						item.SetChecked(result.Enabled)
+						return
+					}
+					item.SetChecked(!enabled)
+					if ctx.Err() == nil && !window.IsDestroyed() {
+						showPanel(window)
+						go showTunError(window, err)
+					}
+				})
+			}()
+		},
+	}
+	controls = append([]*mygo.MenuItem{tun}, controls...)
 	items = append(items, controls...)
 	items = append(items, mygo.Separator(), &mygo.MenuItem{ID: "quit", Label: "退出应用", Role: mygo.RoleQuit})
-	return mygo.NewMenu(items)
+	menu := mygo.NewMenu(items)
+	go func() {
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			revision := tunRevision.Load()
+			statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			result, err := requestDesktopTun(statusCtx, panel, token, nil)
+			cancel()
+			if err == nil {
+				mygo.RunOnMain(func() {
+					if !busy && revision == tunRevision.Load() {
+						if tun.IsChecked() != result.Enabled {
+							tun.SetChecked(result.Enabled)
+						}
+						if !tun.IsEnabled() {
+							tun.SetEnabled(true)
+						}
+					}
+				})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return menu
 }
 
 func openPanelRoute(ctx context.Context, window *mygo.Window, panel url.URL, path string) {

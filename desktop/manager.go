@@ -18,8 +18,9 @@ import (
 )
 
 type managerReady struct {
-	Address string `json:"address"`
-	Session string `json:"session"`
+	Address               string `json:"address"`
+	Session               string `json:"session"`
+	TunNeedsAuthorization bool   `json:"tun_needs_authorization"`
 }
 
 type managerProcess struct {
@@ -89,7 +90,7 @@ func startManager(dataDir string) (*managerProcess, error) {
 	return manager, nil
 }
 
-func (m *managerProcess) waitReady() (url.URL, string, error) {
+func (m *managerProcess) waitReady() (url.URL, managerReady, error) {
 	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
 	select {
@@ -97,22 +98,22 @@ func (m *managerProcess) waitReady() (url.URL, string, error) {
 		host, port, err := net.SplitHostPort(ready.Address)
 		portNumber, portErr := strconv.Atoi(port)
 		if err != nil || host != "127.0.0.1" || portErr != nil || portNumber < 1 || portNumber > 65535 || ready.Session == "" {
-			return url.URL{}, "", fmt.Errorf("内置 sbm 返回的桌面会话无效")
+			return url.URL{}, managerReady{}, fmt.Errorf("内置 sbm 返回的桌面会话无效")
 		}
-		return url.URL{Scheme: "http", Host: ready.Address}, ready.Session, nil
+		return url.URL{Scheme: "http", Host: ready.Address}, ready, nil
 	case <-m.done:
 		if detail := strings.TrimSpace(string(m.stderr)); detail != "" {
-			return url.URL{}, "", fmt.Errorf("%s", detail)
+			return url.URL{}, managerReady{}, fmt.Errorf("%s", detail)
 		}
-		return url.URL{}, "", fmt.Errorf("内置 sbm 在面板就绪前退出（%v）", m.err)
+		return url.URL{}, managerReady{}, fmt.Errorf("内置 sbm 在面板就绪前退出（%v）", m.err)
 	case <-timer.C:
-		return url.URL{}, "", fmt.Errorf("等待内置 sbm 启动超时")
+		return url.URL{}, managerReady{}, fmt.Errorf("等待内置 sbm 启动超时")
 	}
 }
 
 func (m *managerProcess) stop() {
 	_ = m.control.Close()
-	timer := time.NewTimer(30 * time.Second)
+	timer := time.NewTimer(45 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-m.done:

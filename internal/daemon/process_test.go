@@ -142,6 +142,20 @@ func TestApplyRollsBackFailedStartupAndRestartsOldConfig(t *testing.T) {
 	}
 }
 
+func TestApplyConfigAndStartPreservesStoppedStateOnFailure(t *testing.T) {
+	pm := newHelperManager(t)
+	if err := pm.ApplyConfigAndStart([]byte(`{"crash":true}`)); err == nil {
+		t.Fatal("expected candidate startup to fail")
+	}
+	raw, err := os.ReadFile(pm.configPath)
+	if err != nil || string(raw) != `{"marker":"old"}` || pm.IsRunning() {
+		t.Fatalf("rollback did not restore the stopped core: config=%q, err=%v", raw, err)
+	}
+	if err := pm.ApplyConfigAndStart([]byte(`{"marker":"new"}`)); err != nil || !pm.IsRunning() {
+		t.Fatalf("valid config did not start the stopped core: %v", err)
+	}
+}
+
 func TestRestoreConfigKeepsPreviousVersion(t *testing.T) {
 	pm := newHelperManager(t)
 	original := []byte(`{"marker":"old"}`)

@@ -66,6 +66,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--internal-desktop-tun" {
+		if err := daemon.RunDesktopTunHelper(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// 路由器内存有限：未显式设置 GOMEMLIMIT 时给运行时软上限，订阅解析等峰值后更积极回收。
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(96 << 20)
@@ -169,14 +176,17 @@ func run(desktop bool) error {
 	if err != nil {
 		return fmt.Errorf("初始化存储失败: %w", err)
 	}
-	// 无权限的实例不能让 TUN 保持开启：内核会在 TUNSETIFF 上失败，导致每次应用都回滚。
-	if capability := tuncap.Detect(kernel.BinaryPath(dataDir)); !capability.Available {
-		if settings := store.GetSettings(); settings.TunEnabled && settings.DeploymentRole != "gateway" {
-			settings.TunEnabled = false
-			if err := store.UpdateSettings(settings); err != nil {
-				logger.Printf("关闭无法生效的 TUN 设置失败: %v", err)
-			} else {
-				logger.Printf("当前进程无法创建 TUN（%s），已关闭 TUN 设置。%s", capability.Reason, capability.Hint)
+	desktopTunAuthorization := desktop && (runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin")
+	// 桌面版保留设置，等待用户授权。CLI 沿用权限归一化。
+	if !desktopTunAuthorization {
+		if capability := tuncap.Detect(kernel.BinaryPath(dataDir)); !capability.Available {
+			if settings := store.GetSettings(); settings.TunEnabled && settings.DeploymentRole != "gateway" {
+				settings.TunEnabled = false
+				if err := store.UpdateSettings(settings); err != nil {
+					logger.Printf("关闭无法生效的 TUN 设置失败: %v", err)
+				} else {
+					logger.Printf("当前进程无法创建 TUN（%s），已关闭 TUN 设置。%s", capability.Reason, capability.Hint)
+				}
 			}
 		}
 	}
@@ -194,7 +204,13 @@ func run(desktop bool) error {
 			configPath = filepath.Join(dataDir, configPath)
 		}
 	}
-	processManager := daemon.NewProcessManager(kernel.BinaryPath(dataDir), configPath, dataDir)
+	var processManager *daemon.ProcessManager
+	if desktop {
+		processManager = daemon.NewDesktopProcessManager(kernel.BinaryPath(dataDir), configPath, dataDir)
+		defer processManager.CloseDesktopTun()
+	} else {
+		processManager = daemon.NewProcessManager(kernel.BinaryPath(dataDir), configPath, dataDir)
+	}
 	// Bind before attempting to start the kernel, even in CLI mode.
 	listener, err := net.Listen("tcp", addr)
 	if err != nil && desktop && addr != automaticDesktopAddress {
@@ -234,8 +250,10 @@ func run(desktop bool) error {
 		return fmt.Errorf("恢复补丁发布失败: %w", err)
 	}
 	// 已应用配置可能与归一化后的设置不一致（例如旧版本写入的 TUN 入站），启动前对齐一次。
-	if err := server.ReconcileStaleTunConfig(); err != nil {
-		logger.Printf("校准 TUN 配置失败: %v", err)
+	if !desktopTunAuthorization {
+		if err := server.ReconcileStaleTunConfig(); err != nil {
+			logger.Printf("校准 TUN 配置失败: %v", err)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -290,9 +308,10 @@ func run(desktop bool) error {
 	if desktop {
 		// stdout is a private bootstrap pipe, never a log file or a WebView URL.
 		ready := struct {
-			Address string `json:"address"`
-			Session string `json:"session"`
-		}{Address: addr, Session: desktopSession}
+			Address               string `json:"address"`
+			Session               string `json:"session"`
+			TunNeedsAuthorization bool   `json:"tun_needs_authorization,omitempty"`
+		}{Address: addr, Session: desktopSession, TunNeedsAuthorization: server.DesktopTunNeedsAuthorization()}
 		if err := json.NewEncoder(bootstrap).Encode(ready); err != nil {
 			return err
 		}

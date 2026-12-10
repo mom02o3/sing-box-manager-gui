@@ -9,22 +9,48 @@ import (
 	"syscall"
 
 	"github.com/shirou/gopsutil/v3/process"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 	"golang.org/x/sys/windows"
+)
+
+var (
+	consoleDLL            = windows.NewLazySystemDLL("kernel32.dll")
+	attachConsole         = consoleDLL.NewProc("AttachConsole")
+	freeConsole           = consoleDLL.NewProc("FreeConsole")
+	setConsoleCtrlHandler = consoleDLL.NewProc("SetConsoleCtrlHandler")
 )
 
 func detachProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
-func checkPlatformConfig(path string) error {
+func (pm *ProcessManager) canRunWindowsTun() bool {
+	return pm.desktop && tuncap.DetectDesktop(pm.singboxPath).Available
+}
+
+func (pm *ProcessManager) prepareCoreProcess(cmd *exec.Cmd) {
+	if pm.canRunWindowsTun() {
+		// A private console lets us ask sing-box to release TUN resources
+		// through its interrupt handler without showing a console window.
+		prepareWindowsTunProcess(cmd)
+		return
+	}
+	detachProcess(cmd)
+}
+
+func prepareWindowsTunProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE, HideWindow: true}
+}
+
+func (pm *ProcessManager) checkPlatformConfig(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	return validatePlatformConfig(raw)
+	return pm.validatePlatformConfig(raw)
 }
 
-func validatePlatformConfig(raw []byte) error {
+func (pm *ProcessManager) validatePlatformConfig(raw []byte) error {
 	var config struct {
 		Inbounds []struct {
 			Type string `json:"type"`
@@ -32,6 +58,11 @@ func validatePlatformConfig(raw []byte) error {
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return fmt.Errorf("读取 Windows 内核配置失败: %w", err)
+	}
+	// sing-box check does not configure the interface. The desktop startup
+	// path obtains its privileges through an elevated token or the helper.
+	if pm.desktop {
+		return nil
 	}
 	for _, inbound := range config.Inbounds {
 		if inbound.Type == "tun" {
@@ -104,6 +135,9 @@ func (pm *ProcessManager) stopProcess(id processIdentity) error {
 	if created != id.Created {
 		return fmt.Errorf("进程身份已改变，拒绝终止")
 	}
+	if pm.canRunWindowsTun() && interruptCore(handle, uint32(id.PID)) {
+		return nil
+	}
 	if err := windows.TerminateProcess(handle, 0); err != nil {
 		if state, _ := windows.WaitForSingleObject(handle, 0); state != windows.WAIT_OBJECT_0 {
 			return fmt.Errorf("终止 sing-box 失败: %w", err)
@@ -117,4 +151,19 @@ func (pm *ProcessManager) stopProcess(id processIdentity) error {
 		return fmt.Errorf("sing-box 停止超时")
 	}
 	return nil
+}
+
+func interruptCore(handle windows.Handle, pid uint32) bool {
+	attached, _, _ := attachConsole.Call(uintptr(pid))
+	if attached == 0 {
+		return false
+	}
+	defer freeConsole.Call()
+	// Ignore the same Ctrl+C event in the manager while attached.
+	ignored, _, _ := setConsoleCtrlHandler.Call(0, 1)
+	if ignored == 0 || windows.GenerateConsoleCtrlEvent(windows.CTRL_C_EVENT, 0) != nil {
+		return false
+	}
+	state, err := windows.WaitForSingleObject(handle, 5000)
+	return err == nil && state == windows.WAIT_OBJECT_0
 }

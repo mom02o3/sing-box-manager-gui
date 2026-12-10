@@ -105,7 +105,8 @@ A web-based management panel for [sing-box](https://github.com/SagerNet/sing-box
 | Mode | Platform | Traffic path and prerequisites |
 |------|----------|--------------------------------|
 | Standalone (`desktop`) | macOS / Linux | Local mixed proxy, optional LAN proxy access, and optional TUN |
-| Standalone (`desktop`) | Windows | HTTP / SOCKS5 mixed proxy |
+| Standalone CLI (`desktop`) | Windows | HTTP / SOCKS5 mixed proxy |
+| [Desktop app](desktop/README.md#windows-tun) | Windows | Local mixed proxy and optional TUN with UAC authorization |
 | DNS bypass (`gateway`, `access_mode=dns`) | Linux | Router distributes the bypass DNS address and routes the FakeIP subnet to this host; clients keep the main router as their default gateway |
 | Full gateway (`gateway`, `access_mode=full`) | Linux | Clients route through this host; dedicated LAN DNS and TUN handle gateway traffic |
 
@@ -435,7 +436,8 @@ MIT License
 | 模式 | 平台 | 流量路径与前提 |
 |------|------|----------------|
 | 单机（`desktop`） | macOS / Linux | 本机 mixed 代理，可选局域网代理访问和 TUN |
-| 单机（`desktop`） | Windows | HTTP / SOCKS5 混合代理 |
+| 单机 CLI（`desktop`） | Windows | HTTP / SOCKS5 混合代理 |
+| [桌面应用](desktop/README.md#windows-tun) | Windows | 本机混合代理，可通过 UAC 授权开启 TUN |
 | DNS 分流旁路（`gateway`、`access_mode=dns`） | Linux | 主路由下发旁路 DNS，并将 FakeIP 网段路由到本机；终端默认网关保持主路由 |
 | 完整网关接管（`gateway`、`access_mode=full`） | Linux | 终端默认路由经过本机，由独立 LAN DNS 与 TUN 接管网关流量 |
 

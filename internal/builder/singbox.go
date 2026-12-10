@@ -170,6 +170,15 @@ type ConfigBuilder struct {
 	platform       string
 	proxyPrepared  bool
 	proxyRedirects map[string]string
+
+	windowsDesktopTun bool
+}
+
+// WithWindowsDesktopTun allows the desktop app to generate a Windows TUN config.
+// The process manager checks permissions before using it.
+func (b *ConfigBuilder) WithWindowsDesktopTun() *ConfigBuilder {
+	b.windowsDesktopTun = true
+	return b
 }
 
 // NewConfigBuilder 创建配置生成器
@@ -481,18 +490,7 @@ func (b *ConfigBuilder) buildInbounds() []Inbound {
 	}
 
 	if !b.dnsBypass() && (b.settings.TunEnabled || b.settings.DeploymentRole == "gateway") {
-		tunInbound := Inbound{
-			Type:        "tun",
-			Tag:         "tun-in",
-			Address:     []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
-			AutoRoute:   true,
-			StrictRoute: true,
-			Stack:       "system",
-		}
-		if b.profile.LegacyInboundFields {
-			tunInbound.Sniff = true
-			tunInbound.SniffOverrideDestination = true
-		}
+		tunInbound := standaloneTunInbound(b.profile)
 		if b.settings.DeploymentRole == "gateway" {
 			tunInbound.InterfaceName = "sbm-tun"
 			tunInbound.AutoRedirect = true
@@ -517,6 +515,19 @@ func (b *ConfigBuilder) buildInbounds() []Inbound {
 		inbounds = append(inbounds, Inbound{Type: "tproxy", Tag: "dns-tproxy", Listen: "0.0.0.0", ListenPort: gateway.TProxyPort})
 	}
 	return inbounds
+}
+
+// DesktopTunInbound builds the managed inbound for toggling an applied desktop config.
+func DesktopTunInbound(version string) Inbound {
+	return standaloneTunInbound(CompatProfileFromVersion(version))
+}
+
+func standaloneTunInbound(profile CompatProfile) Inbound {
+	return Inbound{
+		Type: "tun", Tag: "tun-in", Address: []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+		AutoRoute: true, StrictRoute: true, Stack: "system",
+		Sniff: profile.LegacyInboundFields, SniffOverrideDestination: profile.LegacyInboundFields,
+	}
 }
 
 // buildOutbounds 构建出站配置
