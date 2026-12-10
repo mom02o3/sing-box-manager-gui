@@ -1,35 +1,26 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowDown, Download, Globe, Pause, Play, RefreshCw, Search, Server, Terminal, Trash2 } from 'lucide-react';
 import { Link, useMatch } from 'react-router-dom';
+import { useStore } from 'zustand';
 import { api, authApi, errorMessage } from '../api';
 import RecentDomains from '../components/RecentDomains';
 import { toast } from '../components/Toast';
+import { emptyBuffer, useLogSession, type LogLine, type LogSource } from '../store/logSession';
 import { usePanelPreferences } from '../store/panelPreferences';
-import { logLevel, type LogLevel } from '../utils/logPresentation';
+import type { LogLevel } from '../utils/logPresentation';
 
-type LogSource = 'singbox' | 'sbm';
 const tabs = [
   { id: 'singbox', path: '/logs', label: '内核日志', icon: Terminal },
   { id: 'sbm', path: '/logs/manager', label: '管理器日志', icon: Server },
   { id: 'recent-domains', path: '/logs/recent-domains', label: '最近连接域名', icon: Globe },
 ] as const;
-type LogLine = { id: number; text: string; level: LogLevel };
-type LogBuffer = { lines: LogLine[]; ready: boolean; gap: boolean; discarded: number };
 type LogBatch = { lines: string[]; cursor: string; gap: boolean };
-const cursorKey = (source: LogSource) => `sbm-log-cursor-v1:${source}`;
-const emptyBuffer = (): LogBuffer => ({ lines: [], ready: false, gap: false, discarded: 0 });
 const levelStyles: Record<LogLevel, string> = {
   error: 'text-rose-400', warn: 'text-amber-700 dark:text-amber-300', info: 'text-cyan-700 dark:text-cyan-300',
   debug: 'text-purple-600 dark:text-purple-300', trace: 'text-zinc-500', other: 'text-zinc-300',
 };
 const buttonStyle = 'inline-flex h-8 items-center justify-center gap-2 rounded-[3px] border border-white/10 bg-[#12141d] px-3 text-xs text-zinc-300 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40';
 
-function readCursor(source: LogSource): string {
-  try { return sessionStorage.getItem(cursorKey(source)) || ''; } catch { return ''; }
-}
-function saveCursor(source: LogSource, cursor: string) {
-  try { sessionStorage.setItem(cursorKey(source), cursor); } catch { /* 隐私模式下仍支持本页续接。 */ }
-}
 function limitBuffer(lines: LogLine[], limit: number): LogLine[] {
   let start = Math.max(0, lines.length - limit);
   let bytes = 0;
@@ -64,15 +55,14 @@ export default function Logs() {
   const showingDomains = useMatch('/logs/recent-domains') !== null;
   const activeTab = useMatch('/logs/manager') ? 'sbm' : 'singbox';
   const tab = showingDomains ? 'recent-domains' : activeTab;
-  const [buffers, setBuffers] = useState<Record<LogSource, LogBuffer>>({ singbox: emptyBuffer(), sbm: emptyBuffer() });
+  const logSession = useLogSession();
+  const current = useStore(logSession.buffers, (buffers) => buffers[activeTab]);
   const [paused, setPaused] = useState(false);
   const [reconnect, setReconnect] = useState(0);
   const [connection, setConnection] = useState<{ source: LogSource; state: 'connecting' | 'live' | 'retrying' | 'expired' }>({ source: 'singbox', state: 'connecting' });
   const [search, setSearch] = useState('');
   const [level, setLevel] = useState<LogLevel | 'all'>('all');
   const [exporting, setExporting] = useState(false);
-  const cursors = useRef<Record<LogSource, string>>({ singbox: readCursor('singbox'), sbm: readCursor('sbm') });
-  const nextID = useRef(0);
   const logContainerRef = useRef<HTMLDivElement>(null);
   const isAutoScrollingRef = useRef(false);
   const pendingLinesRef = useRef<Record<LogSource, { lines: LogLine[]; gap: boolean; received: boolean }>>({
@@ -86,7 +76,8 @@ export default function Logs() {
     if (paused || showingDomains) return;
     let disposed = false;
     const params = new URLSearchParams({ source: activeTab });
-    if (cursors.current[activeTab]) params.set('cursor', cursors.current[activeTab]);
+    const cursor = logSession.getCursor(activeTab);
+    if (cursor) params.set('cursor', cursor);
     const stream = new EventSource(`/api/monitor/logs/stream?${params.toString()}`);
 
     const flushPending = () => {
@@ -100,12 +91,11 @@ export default function Logs() {
       const hasGap = queued.gap;
       pendingLinesRef.current[activeTab] = { lines: [], gap: false, received: false };
 
-      setBuffers((current) => {
-        const previous = current[activeTab];
+      logSession.buffers.setState((buffers) => {
+        const previous = buffers[activeTab];
         const combined = [...previous.lines, ...incomingBatch];
         const lines = limitBuffer(combined, bufferLimit);
         return {
-          ...current,
           [activeTab]: {
             lines,
             ready: true,
@@ -114,7 +104,7 @@ export default function Logs() {
           },
         };
       });
-      setConnection({ source: activeTab, state: 'live' });
+      if (!disposed) setConnection({ source: activeTab, state: 'live' });
     };
 
     stream.addEventListener('logs', (event: MessageEvent<string>) => {
@@ -122,11 +112,10 @@ export default function Logs() {
       let batch: LogBatch;
       try { batch = JSON.parse(event.data) as LogBatch; } catch { return; }
       if (!Array.isArray(batch.lines) || typeof batch.cursor !== 'string') return;
-      cursors.current[activeTab] = batch.cursor;
-      saveCursor(activeTab, batch.cursor);
+      logSession.saveCursor(activeTab, batch.cursor);
       const incoming = batch.lines
         .filter((line): line is string => typeof line === 'string')
-        .map((text) => ({ id: nextID.current++, text, level: logLevel(text) }));
+        .map(logSession.makeLine);
 
       const pending = pendingLinesRef.current[activeTab];
       pending.received = true;
@@ -162,11 +151,10 @@ export default function Logs() {
           stream.close();
           setConnection({ source: activeTab, state: 'expired' });
           window.dispatchEvent(new Event('sbm:unauthorized'));
-        } else if (!disposed && stream.readyState === EventSource.CLOSED && cursors.current[activeTab]) {
+        } else if (!disposed && stream.readyState === EventSource.CLOSED && logSession.getCursor(activeTab)) {
           // 服务迁移或升级可能使旧游标失效；仅终止重连且已登录时重新获取尾部。
-          cursors.current[activeTab] = '';
-          saveCursor(activeTab, '');
-          setBuffers((current) => ({ ...current, [activeTab]: { ...current[activeTab], gap: true } }));
+          logSession.saveCursor(activeTab, '');
+          logSession.buffers.setState((buffers) => ({ [activeTab]: { ...buffers[activeTab], gap: true } }));
           setReconnect((value) => value + 1);
         }
       }).catch(() => { /* 管理服务暂时离线时保留 EventSource 的自动重连。 */ });
@@ -174,12 +162,11 @@ export default function Logs() {
     return () => {
       disposed = true;
       stream.close();
-      // 游标已消费的批次在暂停或切换来源前入缓冲，避免丢行。
+      // 离开页面、暂停或切换来源时，将游标已消费的批次存入登录会话缓存。
       flushPending();
     };
-  }, [activeTab, showingDomains, paused, reconnect, bufferLimit]);
+  }, [activeTab, showingDomains, paused, reconnect, bufferLimit, logSession]);
 
-  const current = buffers[activeTab];
   const visibleLines = useMemo(() => {
     const term = search.trim().toLowerCase();
     return current.lines.filter((line) => (level === 'all' || line.level === level) && (!term || line.text.toLowerCase().includes(term)));
@@ -220,13 +207,13 @@ export default function Logs() {
 
   const clear = () => {
     // 保留已消费游标，手动重连、切换标签和刷新页面均不重放清屏前的历史。
-    saveCursor(activeTab, cursors.current[activeTab]);
+    logSession.saveCursor(activeTab, logSession.getCursor(activeTab));
     pendingLinesRef.current[activeTab] = { lines: [], gap: false, received: false };
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
     }
-    setBuffers((current) => ({ ...current, [activeTab]: { ...emptyBuffer(), ready: true } }));
+    logSession.buffers.setState({ [activeTab]: { ...emptyBuffer(), ready: true } });
   };
   const download = async () => {
     setExporting(true);

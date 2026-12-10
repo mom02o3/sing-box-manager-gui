@@ -4,8 +4,14 @@ import { Button, Input, Spinner } from '@nextui-org/react';
 import { LockKeyhole } from 'lucide-react';
 import { authApi, errorMessage } from '../api';
 import { useStore } from '../store';
+import { createLogSession, LogSessionContext } from '../store/logSession';
 
 interface AuthStatus { authenticated: boolean; setup_required: boolean }
+
+function AuthenticatedContent({ children }: { children: ReactNode }) {
+  const [logSession] = useState(createLogSession);
+  return <LogSessionContext.Provider value={logSession}>{children}</LogSessionContext.Provider>;
+}
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
@@ -61,7 +67,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   };
 
-  if (status?.authenticated) return children;
+  if (status?.authenticated) return <AuthenticatedContent>{children}</AuthenticatedContent>;
   return (
     <main className="min-h-screen bg-[#070709] bg-grid-tech flex items-center justify-center p-6 text-[#ededed]">
       <div className="w-full max-w-md rounded-[4px] border border-white/[0.12] bg-[#0b0c10] shadow-[0_20px_60px_rgba(0,0,0,0.9)] overflow-hidden">
