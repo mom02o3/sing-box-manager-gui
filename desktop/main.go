@@ -23,6 +23,8 @@ func main() {
 }
 
 func run() error {
+	theme := &desktopTheme{}
+	mygo.BindAs("DesktopTheme", theme)
 	if os.Getenv("MYGO_GENERATE") != "" {
 		return mygo.App.Run()
 	}
@@ -41,6 +43,8 @@ func run() error {
 	path, err := desktopDataDir(*dataDir)
 	var manager *managerProcess
 	if err == nil {
+		theme.path = filepath.Join(path, "theme")
+		mygo.Theme.SetSource(readDesktopTheme(theme.path))
 		manager, err = startManager(path)
 	}
 	if manager != nil {
@@ -92,11 +96,16 @@ func showStartupError(err error) {
 
 func openPanel(panel url.URL, token string) {
 	window := mygo.NewWindow(mygo.WindowOptions{
-		Title:     appName,
-		Width:     1200,
-		Height:    800,
-		MinWidth:  600,
-		MinHeight: 480,
+		Title:           appName,
+		Width:           1200,
+		Height:          800,
+		MinWidth:        600,
+		MinHeight:       480,
+		BackgroundColor: "light-dark(#f8fafc, #070709)",
+		Page: mygo.PageOptions{
+			TrustedOrigins: []string{panel.String()},
+			PreloadScript:  desktopThemePreload(panel.String()),
+		},
 	})
 	page := window.Page()
 	loadPanel := func() {

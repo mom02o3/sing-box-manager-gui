@@ -9,7 +9,7 @@
     <script>
       (function() {
         try {
-          var mode = localStorage.getItem('sbm-theme-mode') || 'system';
+          var mode = window.sbmDesktopTheme ? 'system' : localStorage.getItem('sbm-theme-mode') || 'system';
           var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var root = document.documentElement;
           if (isDark) {

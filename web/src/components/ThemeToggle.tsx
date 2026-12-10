@@ -2,7 +2,7 @@ import { useTheme, type ThemeMode } from '../utils/theme';
 import { Sun, Moon, Laptop } from 'lucide-react';
 
 export default function ThemeToggle() {
-  const { themeMode, resolvedTheme, setThemeMode } = useTheme();
+  const { themeMode, resolvedTheme, themePending, setThemeMode } = useTheme();
 
   const options: { mode: ThemeMode; label: string; icon: typeof Sun }[] = [
     { mode: 'system', label: '跟随系统', icon: Laptop },
@@ -21,7 +21,9 @@ export default function ThemeToggle() {
             key={opt.mode}
             type="button"
             title={`${opt.label} ${opt.mode === 'system' ? `(${resolvedTheme === 'dark' ? '系统暗色' : '系统浅色'})` : ''}`}
-            onClick={() => setThemeMode(opt.mode)}
+            aria-pressed={isActive}
+            disabled={themePending}
+            onClick={() => void setThemeMode(opt.mode)}
             className={`flex items-center gap-1.5 px-2 py-1 rounded-[2px] text-xs font-mono transition-all cursor-pointer ${
               isActive
                 ? 'bg-[#ff5722] text-white font-semibold shadow-xs'
