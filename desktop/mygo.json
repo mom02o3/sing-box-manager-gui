@@ -2,7 +2,7 @@
   "name": "SingBox Manager",
   "slug": "sbm-gui",
   "identifier": "io.github.mom02o3.sing-box-manager-gui",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "out": "dist",
   "buildCommand": "go run ./cmd/stage",
   "bindings": ".mygo/bindings.ts",
