@@ -17,7 +17,7 @@ Get-Content "$env:LOCALAPPDATA\singbox-manager\setup-token"
 
 4. 进入设置，下载 sing-box 内核。添加订阅或节点，应用配置并启动内核。将浏览器或应用的 HTTP / SOCKS5 代理指向 `127.0.0.1:2080`，或使用设置页显示的混合端口。
 
-Windows 版由 PowerShell 手动启动。需要停止代理时，先在管理页面停止内核。退出管理器会保留正在运行的内核和日志转发，下次启动会恢复管理。升级 sbm 前先停止内核并退出管理器，再替换 exe。内核与数据保存在数据目录，内核路径为 `bin\sing-box.exe`。TUN、家庭网关和 Windows 服务不在本版支持范围内。
+Windows 版由 PowerShell 手动启动。需要停止代理时，先在管理页面停止内核。退出管理器会保留正在运行的内核和日志转发，下次启动会恢复管理。升级 sbm 前先停止内核并退出管理器，再替换 exe。内核与数据保存在数据目录，内核路径为 `bin\sing-box.exe`。TUN、家庭网关和 Windows 服务不在本版支持范围内；设置页的 TUN 开关在 Windows 上固定置灰并显示该说明。
 
 在 Windows 从源码构建时，先生成嵌入式前端，再构建管理器。
 

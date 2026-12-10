@@ -15,6 +15,7 @@ import (
 
 	"github.com/xiaobei/singbox-manager/internal/daemon"
 	"github.com/xiaobei/singbox-manager/internal/storage"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 )
 
 func testServer(t *testing.T) *Server {
@@ -25,7 +26,10 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(e)
 	}
 	pm := daemon.NewProcessManager(filepath.Join(dir, "bin/sing-box"), filepath.Join(dir, "generated/config.json"), dir)
-	return NewServer(store, pm, nil, nil, "/test/sbm", 9090, "test")
+	s := NewServer(store, pm, nil, nil, "/test/sbm", 9090, "test")
+	// 绝大多数用例不关心 TUN 权限；需要验证禁用行为的用例自己覆盖该钩子。
+	s.tunCapability = func() tuncap.Capability { return tuncap.Capability{Available: true} }
+	return s
 }
 func request(s *Server, method, path string, data any, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
 	raw, _ := json.Marshal(data)

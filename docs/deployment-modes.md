@@ -10,6 +10,8 @@
 | Linux | 家庭接入 `gateway` + `access_mode=dns` | DNS 分流旁路：独立 LAN DNS，限定 FakeIP 目标的 TCP / UDP TProxy；终端默认网关不变 |
 | Linux | 家庭接入 `gateway` + `access_mode=full` | 完整网关接管：独立 LAN DNS、TUN + auto_route + auto_redirect；终端默认网关指向本机 |
 
+单机 TUN 需要当前进程或内核二进制具备创建虚拟网卡的权限：Linux 需要 root、systemd 的 `AmbientCapabilities=CAP_NET_ADMIN`，或给内核加上文件能力（`sudo setcap cap_net_admin,cap_net_raw+ep <数据目录>/bin/sing-box`）；macOS 需要 root；Windows 单机版不提供 TUN。权限不足时设置页的 TUN 开关会置灰并显示缺失的权限与修复方法；数据里已保存的开启状态会在管理器启动时改回关闭，启动时若已应用配置仍带 TUN 入站会按当前设置重建一次，保存和应用也会拒绝写入一个内核无法启动的配置。内核升级会替换 `bin/sing-box`，文件能力随之失效，需要重新执行 setcap。
+
 旧数据升级至 schema 2，未配置部署角色时保持单机，保留 TUN、mixed、订阅和规则。既有 `gateway` 的空 `access_mode` 归一化为 `full`，不会静默切换为 DNS 旁路；系统为 Linux 不会自动选择或启用家庭接管。macOS 可离线预览 Linux 草案，不能执行网关系统操作。数据目录仍是一个实例的边界，配置固定在 `generated/config.json`，内核固定在 `bin/sing-box`；API 不接受任意可执行程序或写文件路径。不同实例必须使用不同数据目录和端口。
 
 DNS 分流旁路的正常用法是：终端自动获取地址和主路由默认网关，需要接入的设备手动指定旁路 LAN 地址作为 DNS，或由主路由 LAN / DHCP 统一下发；主路由同时配置“FakeIP 网段 → 旁路 LAN 地址”静态路由。已有这条路由可以复用；新安装不能仅修改 DNS 而遗漏路由。不需要逐台设置终端网关或安装客户端。模式选择、来源识别、缓存和验收步骤见 [DNS 分流旁路](dns-bypass.md)。Mac mini 原生部署与 Linux 虚拟机的区别见 [macOS 部署](macos.md)。

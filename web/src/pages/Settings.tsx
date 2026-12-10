@@ -53,12 +53,19 @@ function randomSecret() {
   ).join('');
 }
 
+interface TunCapability {
+  available: boolean;
+  reason?: string;
+  hint?: string;
+}
+
 interface KernelInfo {
   installed: boolean;
   version: string;
   path: string;
   os: string;
   arch: string;
+  tun?: TunCapability;
 }
 
 interface DownloadProgress {
@@ -115,6 +122,16 @@ export default function Settings() {
       setFormData(settings);
     }
   }, [settings]);
+
+  // 能力探测确认无法建 TUN 时，本地表单同步为关闭，避免把一个必然失败的值提交上去。
+  // 探测请求本身失败（没有 tun 字段）时保持用户设置不动。
+  useEffect(() => {
+    if (!kernelInfo?.tun || kernelInfo.tun.available) return;
+    setFormData((current) => (current && current.tun_enabled && current.deployment_role !== 'gateway'
+      ? { ...current, tun_enabled: false }
+      : current));
+    // settings 也要作为依赖：内核信息可能先于设置返回，否则表单加载后会再次带上已置灰的 TUN。
+  }, [kernelInfo, settings]);
 
   useEffect(() => {
     return () => {
@@ -292,7 +309,7 @@ export default function Settings() {
     if (formData) {
       setSaving(true);
       try {
-        await updateSettings(formData);
+        await updateSettings({ ...formData, tun_enabled: formData.tun_enabled && kernelInfo?.tun?.available === true });
         toast.success('设置已持久化保存');
       } catch (error) {
         toast.error(errorMessage(error, '保存设置失败'));
@@ -409,7 +426,9 @@ export default function Settings() {
     );
   }
 
-  const windows = kernelInfo?.os === 'windows';
+  // 开关能否交互只由后端能力探测决定：Windows、无 CAP_NET_ADMIN、未以 root 运行都在这里统一置灰。
+  const tunCapability = kernelInfo?.tun;
+  const tunAvailable = tunCapability?.available === true;
 
   return (
     <div className="space-y-6">
@@ -638,23 +657,28 @@ export default function Settings() {
               }}
             />
 
-            <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between">
-              <div>
+            <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-3">
+              <div className="min-w-0">
                 <p className="font-mono text-xs font-semibold text-zinc-200">TUN 虚拟网卡模式</p>
                 <p className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
                   {formData.deployment_role === 'gateway'
                     ? formData.gateway?.access_mode === 'dns'
                       ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
                       : '完整网关接管已激活，由系统网络接管流水线统一调度'
-                    : windows
-                      ? 'Windows 单机版使用 HTTP/SOCKS5 混合代理'
-                      : '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'}
+                    : tunAvailable
+                      ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
+                      : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'}
                 </p>
+                {formData.deployment_role !== 'gateway' && !tunAvailable && (
+                  <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
+                    {tunCapability?.hint || '以 root 运行管理器，或为该内核补足创建 TUN 的权限后再开启'}
+                  </p>
+                )}
               </div>
               <Switch
                 size="sm"
-                isDisabled={formData.deployment_role === 'gateway' || (windows && !formData.tun_enabled)}
-                isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled}
+                isDisabled={formData.deployment_role === 'gateway' || !tunAvailable}
+                isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled && tunAvailable}
                 onValueChange={(enabled) => setFormData({ ...formData, tun_enabled: enabled })}
                 classNames={{
                   wrapper: 'group-data-[selected=true]:bg-[#ff5722]',

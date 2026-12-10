@@ -34,6 +34,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/parser"
 	"github.com/xiaobei/singbox-manager/internal/service"
 	"github.com/xiaobei/singbox-manager/internal/storage"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 	"github.com/xiaobei/singbox-manager/web"
 )
 
@@ -69,6 +70,8 @@ type Server struct {
 	launchdManager    *daemon.LaunchdManager
 	systemdManager    *daemon.SystemdManager
 	kernelManager     *kernel.Manager
+	// tunCapability 判断当前进程能否创建 TUN；测试可替换，避免依赖运行用户。
+	tunCapability     func() tuncap.Capability
 	scheduler         *service.Scheduler
 	agentTokens       *agentTokenStore
 	agent             *agentManager
@@ -116,6 +119,8 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		dnsQueries:        dnsquery.New(filepath.Join(store.GetDataDir(), "dns-queries")),
 		dnsDomainCheck:    domaincheck.New(filepath.Join(store.GetDataDir(), "domain-lists", "anti-ad.txt")),
 	}
+	// 真实能力探测按内核路径生成修复提示；测试可以替换该字段。
+	s.tunCapability = func() tuncap.Capability { return tuncap.Detect(kernelManager.GetBinPath()) }
 	s.subService = service.NewSubscriptionService(store, s.subscriptionProxyURL)
 	s.scheduler = service.NewScheduler(store, s.subService)
 
@@ -773,6 +778,42 @@ func (s *Server) getSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": settings, "backup_pending_apply": s.store.BackupPendingApply()})
 }
 
+// tunCap 返回当前进程创建 TUN 的能力；未注入时按真实权限检测。
+func (s *Server) tunCap() tuncap.Capability {
+	if s.tunCapability != nil {
+		return s.tunCapability()
+	}
+	if s.kernelManager == nil {
+		return tuncap.Detect("")
+	}
+	return tuncap.Detect(s.kernelManager.GetBinPath())
+}
+
+// tunUnavailableError 把缺少权限的原因与修复建议合成一条可直接展示的错误。
+func tunUnavailableError(capability tuncap.Capability) error {
+	reason := capability.Reason
+	if reason == "" {
+		reason = "当前进程无法创建 TUN 虚拟网卡"
+	}
+	if capability.Hint == "" {
+		return fmt.Errorf("无法启用 TUN：%s", reason)
+	}
+	return fmt.Errorf("无法启用 TUN：%s；%s", reason, capability.Hint)
+}
+
+// requireTunCapability 在保存与应用两个入口统一把关。
+// 网关角色的 TUN 由辅助服务按自己的能力创建，不受管理器进程权限影响。
+func (s *Server) requireTunCapability(settings *storage.Settings) error {
+	if settings == nil || !settings.TunEnabled || settings.DeploymentRole == "gateway" {
+		return nil
+	}
+	capability := s.tunCap()
+	if capability.Available {
+		return nil
+	}
+	return tunUnavailableError(capability)
+}
+
 func (s *Server) updateSettings(c *gin.Context) {
 	var settings storage.Settings
 	if err := c.ShouldBindJSON(&settings); err != nil {
@@ -796,6 +837,11 @@ func (s *Server) updateSettings(c *gin.Context) {
 	}
 	if err := storage.ValidateSettings(&settings); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	// 界面按能力置灰只是提示：备份恢复或直接修改数据文件都会走到这里。
+	if err := s.requireTunCapability(&settings); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	// 控制密钥与 mixed 的 LAN 开关独立，避免切换访问范围时覆盖凭据。
@@ -1658,9 +1704,13 @@ func (s *Server) deleteManualNode(c *gin.Context) {
 
 // ==================== 内核管理 API ====================
 
+// getKernelInfo 同时返回内核信息与当前进程的 TUN 能力，供设置页判定按钮可用性。
 func (s *Server) getKernelInfo(c *gin.Context) {
 	info := s.kernelManager.GetInfo(s.processManager.Version)
-	c.JSON(http.StatusOK, gin.H{"data": info})
+	c.JSON(http.StatusOK, gin.H{"data": struct {
+		*kernel.KernelInfo
+		Tun tuncap.Capability `json:"tun"`
+	}{KernelInfo: info, Tun: s.tunCap()}})
 }
 
 func (s *Server) getKernelReleases(c *gin.Context) {

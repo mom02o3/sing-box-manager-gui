@@ -27,6 +27,7 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/kernel"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 )
 
 var (
@@ -168,6 +169,17 @@ func run(desktop bool) error {
 	if err != nil {
 		return fmt.Errorf("初始化存储失败: %w", err)
 	}
+	// 无权限的实例不能让 TUN 保持开启：内核会在 TUNSETIFF 上失败，导致每次应用都回滚。
+	if capability := tuncap.Detect(kernel.BinaryPath(dataDir)); !capability.Available {
+		if settings := store.GetSettings(); settings.TunEnabled && settings.DeploymentRole != "gateway" {
+			settings.TunEnabled = false
+			if err := store.UpdateSettings(settings); err != nil {
+				logger.Printf("关闭无法生效的 TUN 设置失败: %v", err)
+			} else {
+				logger.Printf("当前进程无法创建 TUN（%s），已关闭 TUN 设置。%s", capability.Reason, capability.Hint)
+			}
+		}
+	}
 	configPath := filepath.Join(dataDir, "generated", "config.json")
 	if desktop {
 		settings := store.GetSettings()
@@ -220,6 +232,10 @@ func run(desktop bool) error {
 	// 先恢复未完成的发布和 Agent 变更，再启动调度和监听。
 	if err := server.RecoverConfigPatchPublication(); err != nil {
 		return fmt.Errorf("恢复补丁发布失败: %w", err)
+	}
+	// 已应用配置可能与归一化后的设置不一致（例如旧版本写入的 TUN 入站），启动前对齐一次。
+	if err := server.ReconcileStaleTunConfig(); err != nil {
+		logger.Printf("校准 TUN 配置失败: %v", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -36,6 +36,10 @@ func (s *Server) configPatchPublicationPending() bool {
 
 // applyConfigPatch 在持有写入锁和内核操作锁时调用。Published 落盘是提交点。
 func (s *Server) applyConfigPatch(raw []byte, old, next storage.ConfigPatch) (status int, result error) {
+	// 补丁候选由已保存设置构建，同样不能绕过 TUN 能力检查。
+	if err := s.requireTunCapability(s.store.GetSettings()); err != nil {
+		return http.StatusBadRequest, err
+	}
 	if old == next {
 		return http.StatusBadRequest, s.processManager.ApplyConfig(raw)
 	}

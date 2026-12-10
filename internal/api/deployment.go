@@ -85,12 +85,59 @@ func (s *Server) applyManagedConfig() error {
 	if err := s.requireGatewayState(data.Settings); err != nil {
 		return err
 	}
+	// 内核没有权限建 TUN 时提前失败，避免写入一个必然启动失败的配置再回滚。
+	if err := s.requireTunCapability(data.Settings); err != nil {
+		return err
+	}
 	candidate, err := s.buildData(data, false)
 	if err != nil {
 		return err
 	}
 	return s.processManager.ApplyConfig([]byte(candidate))
 }
+
+// ReconcileStaleTunConfig 修正“当前进程无法创建 TUN，但磁盘上的已应用配置仍含 tun 入站”的残留。
+// 这类配置会让内核每次启动都卡在 TUNSETIFF 上；按当前设置重建一次即可，不启动内核。
+func (s *Server) ReconcileStaleTunConfig() error {
+	settings := s.store.GetSettings()
+	if settings.DeploymentRole == "gateway" || s.tunCap().Available {
+		return nil
+	}
+	raw, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !hasTunInbound(raw) {
+		return nil
+	}
+	logger.Printf("已应用配置仍包含 TUN 入站，但当前进程无法创建 TUN；按当前设置重建配置")
+	if err := s.applyManagedConfig(); err != nil {
+		// 重建失败不阻止管理服务启动，保留原配置供人工核对。
+		logger.Printf("重建配置失败: %v", err)
+	}
+	return nil
+}
+
+func hasTunInbound(raw []byte) bool {
+	var config struct {
+		Inbounds []struct {
+			Type string `json:"type"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return false
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Type == "tun" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) saveGatewaySettings(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
@@ -119,6 +166,11 @@ func (s *Server) saveGatewaySettings(c *gin.Context) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
+	}
+	// 角色切回单机时同样受 TUN 能力约束，避免存下一个必然无法应用的组合。
+	if err := s.requireTunCapability(&settings); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
 	}
 	if err := s.store.UpdateSettings(&settings); err != nil {
 		c.JSON(500, gin.H{"error": "保存失败"})

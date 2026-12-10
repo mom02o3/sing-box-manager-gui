@@ -14,6 +14,7 @@ import (
 
 	"github.com/xiaobei/singbox-manager/internal/daemon"
 	"github.com/xiaobei/singbox-manager/internal/storage"
+	"github.com/xiaobei/singbox-manager/internal/tuncap"
 )
 
 func TestCompareVersions(t *testing.T) {
@@ -63,6 +64,8 @@ func updateFixture(t *testing.T, tag string, binary []byte) (*Server, *http.Cook
 	}
 	pm := daemon.NewProcessManager(filepath.Join(dir, "bin/sing-box"), filepath.Join(dir, "generated/config.json"), dir)
 	s := NewServer(store, pm, nil, nil, exe, 9090, "0.3.7")
+	// 自动更新用例不涉及 TUN 权限，固定为可用，避免结果依赖测试进程的用户。
+	s.tunCapability = func() tuncap.Capability { return tuncap.Capability{Available: true} }
 	s.updater.latestAPI = upstream.URL + "/latest"
 	s.updater.release = upstream.URL + "/download"
 	execs := make(chan string, 1)
