@@ -208,7 +208,7 @@ func (s *Server) gatewayApply(c *gin.Context) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(200, gin.H{"message": "网关已经启用，策略已校验应用"})
+		s.explicitApplyResponse(c, "网关已经启用，策略已校验应用")
 		return
 	}
 	settings.Gateway = gateway.Normalize(settings.Gateway)
@@ -271,7 +271,7 @@ func (s *Server) gatewayApply(c *gin.Context) {
 		c.JSON(500, gin.H{"error": fmt.Sprintf("网关应用失败: %v；恢复结果: %v", err, recovery)})
 		return
 	}
-	c.JSON(200, gin.H{"message": "网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖"})
+	s.explicitApplyResponse(c, "网关已启用；仍需用隔离客户端验证 TCP/UDP 和 IPv4/IPv6 路由覆盖")
 }
 
 // 失败补偿不使用可能已经取消的 HTTP context；恢复失败保留恢复点。

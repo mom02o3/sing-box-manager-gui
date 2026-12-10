@@ -207,6 +207,8 @@ type ConfigPatch struct {
 
 // AppData 应用数据
 type AppData struct {
+	BackupPendingApply     bool                    `json:"backup_pending_apply,omitempty"`
+	BackupRecoveryID       string                  `json:"backup_recovery_id,omitempty"`
 	SubscriptionExclusions []SubscriptionExclusion `json:"subscription_exclusions,omitempty"`
 	SchemaVersion          int                     `json:"schema_version"`
 	Subscriptions          []Subscription          `json:"subscriptions"`

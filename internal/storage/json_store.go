@@ -534,6 +534,28 @@ func (s *JSONStore) GetDataDir() string {
 // Snapshot 返回独立快照，供一致的预览和迁移事务使用。
 func (s *JSONStore) Snapshot() *AppData { s.mu.RLock(); defer s.mu.RUnlock(); return cloneData(s.data) }
 
+func (s *JSONStore) BackupPendingApply() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.BackupPendingApply
+}
+
+func (s *JSONStore) BackupRecoveryID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.BackupRecoveryID
+}
+
+func (s *JSONStore) FinishBackupApply() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.data.BackupPendingApply {
+		return nil
+	}
+	s.data.BackupPendingApply = false
+	return s.saveInternal()
+}
+
 func (s *JSONStore) GetConfigPatch() ConfigPatch {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

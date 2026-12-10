@@ -107,6 +107,8 @@ func cloneData(d *AppData) *AppData {
 		return nil
 	}
 	return &AppData{
+		BackupPendingApply:     d.BackupPendingApply,
+		BackupRecoveryID:       d.BackupRecoveryID,
 		SchemaVersion:          d.SchemaVersion,
 		Subscriptions:          cloneSubscriptions(d.Subscriptions),
 		SubscriptionExclusions: clone(d.SubscriptionExclusions),

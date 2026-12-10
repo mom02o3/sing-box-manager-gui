@@ -189,7 +189,11 @@ func (s *Server) securityBoundary(c *gin.Context) {
 		c.AbortWithStatusJSON(403, gin.H{"error": "跨站请求被拒绝"})
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
+	maxBody := int64(4 << 20)
+	if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api"+backupAPI+"/preview" || c.Request.URL.Path == "/api"+backupAPI+"/import") {
+		maxBody = backupMaxBytes
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
 	c.Next()
 }
 func (a *authManager) authenticated(c *gin.Context) bool {

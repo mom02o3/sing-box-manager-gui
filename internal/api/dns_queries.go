@@ -95,7 +95,7 @@ func (s *Server) dnsQueryStatus(ctx context.Context) gin.H {
 			applied = (err == nil || errors.Is(err, daemon.ErrRuntimeDisabled)) && lanDNS && (config.Log.Level == "debug" || config.Log.Level == "trace")
 		}
 	}
-	return gin.H{"enabled": settings.DNSQueryLogEnabled, "applied": applied, "auto_apply": settings.AutoApply, "supported": settings.DeploymentRole == "gateway" || lanDNS, "stats": stats, "retention_days": dnsquery.RetentionDays, "max_records": dnsquery.MaxRecords, "max_bytes": dnsquery.MaxBytes}
+	return gin.H{"enabled": settings.DNSQueryLogEnabled, "applied": applied, "auto_apply": s.autoApplyAllowed(settings), "supported": settings.DeploymentRole == "gateway" || lanDNS, "stats": stats, "retention_days": dnsquery.RetentionDays, "max_records": dnsquery.MaxRecords, "max_bytes": dnsquery.MaxBytes}
 }
 
 func (s *Server) getDNSQueries(c *gin.Context) {

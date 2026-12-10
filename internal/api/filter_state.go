@@ -31,7 +31,7 @@ func (s *Server) saveFilterChange(c *gin.Context, before, candidate *storage.App
 		return
 	}
 	application := "saved"
-	if candidate.Settings.AutoApply && (candidate.Settings.DeploymentRole != "gateway" || candidate.Settings.Gateway.Enabled) && s.processManager.IsRunning() {
+	if s.autoApplyAllowed(candidate.Settings) && s.processManager.IsRunning() {
 		application = "applied"
 	}
 	c.JSON(200, gin.H{"data": filter, "application": application, "message": "过滤器已保存"})

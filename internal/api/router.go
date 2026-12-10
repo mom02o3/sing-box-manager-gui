@@ -153,6 +153,9 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 			return err
 		}
 		if s.desktop && os.IsNotExist(statErr) {
+			if s.store.BackupPendingApply() {
+				return nil
+			}
 			return s.startInstalledDesktopCore()
 		}
 		return nil
@@ -273,6 +276,7 @@ func (s *Server) setupRoutes() {
 		// 设置
 		api.GET("/settings", s.getSettings)
 		api.PUT("/settings", s.updateSettings)
+		s.setupSettingsBackupRoutes(api)
 
 		// 系统 hosts
 		api.GET("/system-hosts", s.getSystemHosts)
@@ -766,7 +770,7 @@ func (s *Server) validateRuleSet(c *gin.Context) {
 func (s *Server) getSettings(c *gin.Context) {
 	settings := s.store.GetSettings()
 	settings.WebPort = s.port
-	c.JSON(http.StatusOK, gin.H{"data": settings})
+	c.JSON(http.StatusOK, gin.H{"data": settings, "backup_pending_apply": s.store.BackupPendingApply()})
 }
 
 func (s *Server) updateSettings(c *gin.Context) {
@@ -893,7 +897,7 @@ func (s *Server) applyConfig(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"message": "配置已校验并原子应用"})
+	s.explicitApplyResponse(c, "配置已校验并原子应用")
 }
 
 func (s *Server) buildConfig() (string, error) { return s.buildData(s.store.Snapshot(), false) }
@@ -911,19 +915,20 @@ func (s *Server) autoApplyConfig() error {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
 	settings := s.store.GetSettings()
-	if !settings.AutoApply {
-		return nil
-	}
-	// 网关拓扑只允许显式应用；日常策略更新仍经过同一配置事务。
-	if settings.DeploymentRole == "gateway" && !settings.Gateway.Enabled {
+	if !s.autoApplyAllowed(settings) {
 		return nil
 	}
 	return s.applyManagedConfig()
 }
 
+func (s *Server) autoApplyAllowed(settings *storage.Settings) bool {
+	return settings.AutoApply && !s.store.BackupPendingApply() &&
+		(settings.DeploymentRole != "gateway" || settings.Gateway.Enabled)
+}
+
 func (s *Server) autoApplyChange() (string, error) {
 	settings := s.store.GetSettings()
-	if !settings.AutoApply || settings.DeploymentRole == "gateway" && !settings.Gateway.Enabled {
+	if !s.autoApplyAllowed(settings) {
 		return "saved", nil
 	}
 	if err := s.autoApplyConfig(); err != nil {

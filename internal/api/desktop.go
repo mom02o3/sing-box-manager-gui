@@ -48,6 +48,9 @@ func (s *Server) startInstalledDesktopCore() error {
 		}
 	}
 	if _, err := os.Stat(s.resolvePath(settings.ConfigPath)); os.IsNotExist(err) {
+		if s.store.BackupPendingApply() {
+			return fmt.Errorf("请先在配置审阅中应用导入的草案")
+		}
 		if err := s.applyManagedConfig(); err != nil {
 			return err
 		}

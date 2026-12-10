@@ -44,6 +44,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import PanelPreferences from '../components/PanelPreferences';
 import PasswordSettings from '../components/PasswordSettings';
 import UpdatePanel from '../components/UpdatePanel';
+import SettingsBackup from '../components/SettingsBackup';
 import { Link } from 'react-router-dom';
 
 function randomSecret() {
@@ -75,7 +76,7 @@ interface GithubRelease {
 
 export default function Settings() {
 	const desktop = useDesktopMode();
-  const { settings, fetchSettings, updateSettings } = useStore();
+  const { settings, fetchSettings, updateSettings, backupPendingApply } = useStore();
   const [formData, setFormData] = useState<SettingsType | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<{ installed: boolean; running: boolean; supported: boolean } | null>(null);
 
@@ -457,6 +458,9 @@ export default function Settings() {
       </div>
 
       <PanelPreferences />
+
+      <SettingsBackup pending={backupPendingApply} unsaved={formData !== settings}
+        applyPath={settings?.deployment_role === 'gateway' ? '/gateway' : '/configuration'} onSaved={fetchSettings} />
 
       {!desktop && <PasswordSettings />}
 

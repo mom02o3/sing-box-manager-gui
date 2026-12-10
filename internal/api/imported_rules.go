@@ -80,7 +80,7 @@ func (s *Server) applyRuleDeletion() (application, warning string) {
 		return "failed", "规则已删除，但自动应用失败，请在配置审阅中检查并应用：" + err.Error()
 	}
 	settings := s.store.GetSettings()
-	if settings.AutoApply && (settings.DeploymentRole != "gateway" || settings.Gateway.Enabled) && s.processManager.IsRunning() {
+	if s.autoApplyAllowed(settings) && s.processManager.IsRunning() {
 		return "applied", ""
 	}
 	return "saved", ""
@@ -268,7 +268,7 @@ func (s *Server) updateImportedRule(c *gin.Context) {
 	application, warning := "saved", ""
 	if err := s.autoApplyConfig(); err != nil {
 		application, warning = "failed", "规则已保存，但自动应用失败，请在配置审阅中检查并应用："+err.Error()
-	} else if data.Settings.AutoApply && (data.Settings.DeploymentRole != "gateway" || data.Settings.Gateway.Enabled) && s.processManager.IsRunning() {
+	} else if s.autoApplyAllowed(data.Settings) && s.processManager.IsRunning() {
 		application = "applied"
 	}
 	c.Header("Cache-Control", "no-store")

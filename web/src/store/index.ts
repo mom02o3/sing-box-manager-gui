@@ -183,6 +183,7 @@ interface AppState {
   rules: Rule[];
   ruleGroups: RuleGroup[];
   settings: Settings | null;
+  backupPendingApply: boolean;
   serviceStatus: ServiceStatus | null;
   serviceAction: ServiceAction | null;
   systemInfo: SystemInfo | null;
@@ -241,6 +242,7 @@ export const useStore = create<AppState>((set, get) => ({
   rules: [],
   ruleGroups: [],
   settings: null,
+  backupPendingApply: false,
   serviceStatus: null,
   serviceAction: null,
   systemInfo: null,
@@ -303,7 +305,7 @@ export const useStore = create<AppState>((set, get) => ({
   fetchSettings: async () => {
     try {
       const res = await settingsApi.get();
-      set({ settings: res.data.data });
+      set({ settings: res.data.data, backupPendingApply: res.data.backup_pending_apply === true });
     } catch (error) {
       toast.error(errorMessage(error, '请求失败，请检查管理服务'));
     }

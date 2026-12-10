@@ -136,5 +136,5 @@ func (s *Server) publishConfigPatch(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"message": "配置已校验并原子应用"})
+	s.explicitApplyResponse(c, "配置已校验并原子应用")
 }

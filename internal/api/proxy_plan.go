@@ -123,7 +123,7 @@ func (s *Server) previewProxyPlan(c *gin.Context) {
 		beforeError = beforeErr.Error()
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"data": gin.H{"revision": revision, "before": old, "after": next, "removed_nodes": removed, "before_error": beforeError, "auto_apply": data.Settings.AutoApply, "adopted_nodes": adopted}})
+	c.JSON(200, gin.H{"data": gin.H{"revision": revision, "before": old, "after": next, "removed_nodes": removed, "before_error": beforeError, "auto_apply": s.autoApplyAllowed(data.Settings), "adopted_nodes": adopted}})
 }
 func (s *Server) saveProxyPlan(c *gin.Context) {
 	var req proxyPlanRequest
@@ -175,7 +175,7 @@ func (s *Server) saveProxyPlan(c *gin.Context) {
 		}
 		c.JSON(500, gin.H{"error": "应用失败，已恢复迁移前草案：" + err.Error()})
 		return
-	} else if data.Settings.AutoApply && (data.Settings.DeploymentRole != "gateway" || data.Settings.Gateway.Enabled) && s.processManager.IsRunning() {
+	} else if s.autoApplyAllowed(data.Settings) && s.processManager.IsRunning() {
 		application = "applied"
 	}
 	c.JSON(200, gin.H{"data": gin.H{"application": application, "checked": checked}, "warning": warning})

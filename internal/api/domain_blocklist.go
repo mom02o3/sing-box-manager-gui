@@ -75,7 +75,7 @@ func normalizeDomainName(value string) string {
 
 func (s *Server) domainBlocklistData() gin.H {
 	rule, revision := domainBlocklist(s.store.GetRules())
-	return gin.H{"rule": rule, "revision": revision, "auto_apply": s.store.GetSettings().AutoApply, "editable": plainDomainBlocklist(rule)}
+	return gin.H{"rule": rule, "revision": revision, "auto_apply": s.autoApplyAllowed(s.store.GetSettings()), "editable": plainDomainBlocklist(rule)}
 }
 
 func (s *Server) getDomainBlocklist(c *gin.Context) {
@@ -180,7 +180,7 @@ func (s *Server) saveDomainBlocklist(c *gin.Context, rule *storage.Rule, rules [
 	settings := s.store.GetSettings()
 	if err = s.autoApplyConfig(); err != nil {
 		application, warning = "failed", "拦截集合已保存，但配置应用失败，请到配置审阅检查并应用："+err.Error()
-	} else if settings.AutoApply && (settings.DeploymentRole != "gateway" || settings.Gateway.Enabled) && s.processManager.IsRunning() {
+	} else if s.autoApplyAllowed(settings) && s.processManager.IsRunning() {
 		application = "applied"
 	}
 	c.Header("Cache-Control", "no-store")
