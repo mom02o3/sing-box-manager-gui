@@ -11,7 +11,10 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const appName = "SingBox Manager"
+const (
+	appName              = "SingBox Manager"
+	desktopSessionCookie = "sbm_desktop_session"
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -31,8 +34,7 @@ func run() error {
 	}
 	mygo.App.OnSecondInstance(func([]string, string) {
 		for _, window := range mygo.Windows() {
-			window.Show()
-			window.Focus()
+			showPanel(window)
 		}
 	})
 
@@ -56,13 +58,13 @@ func run() error {
 				return
 			}
 			if err := mygo.Cookies.Set(mygo.Cookie{
-				Name: "sbm_desktop_session", Value: token, Domain: panel.Hostname(),
+				Name: desktopSessionCookie, Value: token, Domain: panel.Hostname(),
 				HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
 			}); err != nil {
 				showStartupError(err)
 				return
 			}
-			openPanel(panel)
+			openPanel(panel, token)
 		}()
 	})
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
@@ -88,7 +90,7 @@ func showStartupError(err error) {
 	mygo.App.Quit()
 }
 
-func openPanel(panel url.URL) {
+func openPanel(panel url.URL, token string) {
 	window := mygo.NewWindow(mygo.WindowOptions{
 		Title:     appName,
 		Width:     1200,
@@ -100,7 +102,7 @@ func openPanel(panel url.URL) {
 	loadPanel := func() {
 		if err := page.LoadURL(panel.String()); err != nil {
 			log.Print(err)
-			window.Close()
+			mygo.App.Quit()
 		}
 	}
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
@@ -131,8 +133,18 @@ func openPanel(panel url.URL) {
 				loadPanel()
 				return
 			}
-			window.Close()
+			mygo.App.Quit()
 		}()
 	})
+	if err := installTray(window, panel, token); err != nil {
+		log.Printf("无法启用系统托盘: %v", err)
+	}
 	loadPanel()
+}
+
+func showPanel(window *mygo.Window) {
+	if window.IsMinimized() {
+		window.Restore()
+	}
+	window.Show()
 }

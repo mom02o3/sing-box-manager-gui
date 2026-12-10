@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Globe,
@@ -50,12 +50,25 @@ interface LayoutProps {
 }
 
 export default function Layout({ children }: LayoutProps) {
-	const desktop = useDesktopMode();
+  const desktop = useDesktopMode();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
   const { settings, fetchSettings, serviceStatus, fetchServiceStatus } = useStore();
   const update = useUpdateStore((state) => state.status);
   const { serviceAction, needsDNSBypassEnable, controlService } = useServiceControls();
+
+  useEffect(() => {
+    if (!desktop) return;
+    const open = (event: Event) => {
+      if (!(event instanceof CustomEvent) || (event.detail !== '/proxies' && event.detail !== '/logs')) return;
+      event.preventDefault();
+      setNavigationOpen(false);
+      void navigate(event.detail);
+    };
+    window.addEventListener('sbm:desktop-navigate', open);
+    return () => window.removeEventListener('sbm:desktop-navigate', open);
+  }, [desktop, navigate]);
 
   useEffect(() => {
     if (!settings) {

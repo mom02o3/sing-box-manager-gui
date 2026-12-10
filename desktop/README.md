@@ -6,6 +6,10 @@
 
 桌面版使用独立的 `singbox-manager-desktop` 目录。macOS 位于 `~/Library/Application Support/`，Windows 位于 `%APPDATA%`，Linux 位于 `$XDG_CONFIG_HOME`（通常是 `~/.config`）。首次启动默认使用本机混合代理端口 `12080` 和内核控制端口 `19091`，TUN 和预设远程规则组默认关闭。
 
+## 系统托盘
+
+右键单击托盘图标可打开面板、代理和实时日志，也可以启动、停止或重启内核。macOS 和 Windows 上单击图标可恢复窗口，关闭窗口会收起到托盘；选择「退出应用」会停止内核和管理器。Linux 托盘需要支持 StatusNotifierItem 的桌面面板，关闭窗口会退出应用。
+
 ## 构建与调试
 
 需要 Go 1.27.3 或更高版本。先在仓库根目录安装现有前端依赖，再构建桌面应用。
