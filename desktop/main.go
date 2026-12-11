@@ -113,6 +113,9 @@ func openPanel(panel url.URL, token, initialPath string) {
 		},
 	})
 	page := window.Page()
+	page.OnPageTitleUpdated(func(event *mygo.TitleEvent) {
+		event.PreventDefault()
+	})
 	loadPanel := func() {
 		target := panel
 		target.Path = initialPath
