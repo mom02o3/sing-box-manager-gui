@@ -1,6 +1,6 @@
 import { errorMessage } from '../api';
 import { useDesktopMode } from '../store/desktopMode';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   Input,
   Button,
@@ -35,6 +35,7 @@ import {
   Globe,
   Radio,
   Cpu,
+  RotateCcw,
 } from 'lucide-react';
 import { useStore } from '../store';
 import type { Settings as SettingsType, HostEntry } from '../store';
@@ -46,11 +47,47 @@ import PasswordSettings from '../components/PasswordSettings';
 import UpdatePanel from '../components/UpdatePanel';
 import SettingsBackup from '../components/SettingsBackup';
 import { Link } from 'react-router-dom';
+import { changedSettingKeys } from '../utils/settingsDirty';
 
 function randomSecret() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
+}
+
+// 未保存提示里展示的字段名；未收录的字段直接显示原始键名。
+const settingLabels: Record<string, string> = {
+  singbox_path: '内核路径',
+  config_path: '配置文件路径',
+  mixed_port: '混合代理端口',
+  tun_enabled: 'TUN 虚拟网卡',
+  jail_netns: 'jail 网络命名空间',
+  allow_lan: '局域网访问',
+  proxy_dns: '代理 DNS',
+  direct_dns: '直连 DNS',
+  hosts: 'Hosts 映射',
+  web_port: '管理端口',
+  clash_api_port: 'Clash API 端口',
+  clash_ui_path: 'Clash UI 路径',
+  clash_api_secret: '内核控制接口密钥',
+  log_level: '日志级别',
+  dns_query_log_enabled: 'DNS 查询记录',
+  final_outbound: '默认出站',
+  ruleset_base_url: '规则集来源',
+  auto_start_singbox: '开机自启内核',
+  auto_apply: '自动应用',
+  subscription_interval: '订阅更新间隔',
+  github_proxy: 'GitHub 代理',
+  deployment_role: '部署角色',
+  gateway: '网关配置',
+  device_groups: '设备分组',
+  devices: '设备',
+  split_dns: 'Split DNS',
+  proxy_plan: '代理方案',
+};
+
+function describeChanges(keys: string[]) {
+  return keys.map((key) => settingLabels[key] || key).join('、');
 }
 
 interface TunCapability {
@@ -86,6 +123,8 @@ export default function Settings() {
   const desktop = useDesktopMode();
   const { settings, fetchSettings, updateSettings, backupPendingApply } = useStore();
   const [formData, setFormData] = useState<SettingsType | null>(null);
+  // 最近一次从后端读到的设置，作为"已保存"的基准，用来判断表单是否有未保存修改。
+  const [savedSettings, setSavedSettings] = useState<SettingsType | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<{ installed: boolean; running: boolean; supported: boolean } | null>(null);
 
   // 内核相关状态
@@ -142,6 +181,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (settings) {
+      setSavedSettings(settings);
       setFormData(settings);
     }
   }, [settings]);
@@ -162,6 +202,8 @@ export default function Settings() {
       const enabled: unknown = (event as CustomEvent).detail;
       if (typeof enabled !== 'boolean') return;
       setFormData((current) => current && { ...current, tun_enabled: enabled });
+      // 托盘切换已经由后端落盘，基准同步更新，避免在设置页误报"未保存"。
+      setSavedSettings((current) => current && { ...current, tun_enabled: enabled });
       void fetchKernelInfo();
     };
     window.addEventListener('sbm:desktop-tun-changed', syncTrayTun);
@@ -175,6 +217,37 @@ export default function Settings() {
       }
     };
   }, []);
+
+  // 能力探测把 TUN 强制置灰时，基准同样按关闭计算：这不是用户改动，不该提示未保存。
+  const tunForcedOff = !desktop && !!kernelInfo?.tun && !kernelInfo.tun.available
+    && savedSettings?.deployment_role !== 'gateway';
+  const baseline = useMemo(
+    () => (savedSettings && tunForcedOff ? { ...savedSettings, tun_enabled: false } : savedSettings),
+    [savedSettings, tunForcedOff]
+  );
+  const changedKeys = useMemo(
+    () => (formData && baseline ? changedSettingKeys(formData, baseline) : []),
+    [formData, baseline]
+  );
+  const isDirty = changedKeys.length > 0;
+  const changeSummary = describeChanges(changedKeys);
+
+  const handleDiscard = () => {
+    if (!baseline) return;
+    setFormData(baseline);
+    toast.info('已放弃未保存的修改');
+  };
+
+  // 有未保存修改时关闭页面/窗口会直接丢失编辑，交给浏览器拦截确认。
+  useEffect(() => {
+    if (!isDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirty]);
 
   const fetchSystemHosts = async () => {
     try {
@@ -513,21 +586,39 @@ export default function Settings() {
           </p>
         </div>
 
-        <Button
-          color="primary"
-          size="sm"
-          className="font-mono text-xs font-semibold rounded-[3px] bg-interface-orange text-white shadow-geek-glow px-5"
-          startContent={<Save className="w-3.5 h-3.5" />}
-          isLoading={saving}
-          onPress={handleSave}
-        >
-          保存所有设置
-        </Button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {isDirty ? (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border border-amber-500/50 bg-amber-500/10 font-mono text-[11px] text-amber-700 dark:text-amber-300"
+              title={`未保存的修改：${changeSummary}`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              {changedKeys.length} 项未保存
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border border-default-200 dark:border-white/10 font-mono text-[11px] text-zinc-500">
+              <CheckCircle className="w-3 h-3 text-emerald-500" />
+              已保存
+            </span>
+          )}
+          <Button
+            color="primary"
+            size="sm"
+            className={`font-mono text-xs font-semibold rounded-[3px] px-5 ${isDirty
+              ? 'bg-interface-orange text-white shadow-geek-glow'
+              : 'bg-default-100 dark:bg-white/[0.06] text-default-500'}`}
+            startContent={<Save className="w-3.5 h-3.5" />}
+            isLoading={saving}
+            onPress={handleSave}
+          >
+            保存所有设置
+          </Button>
+        </div>
       </div>
 
       <PanelPreferences />
 
-      <SettingsBackup pending={backupPendingApply} unsaved={formData !== settings}
+      <SettingsBackup pending={backupPendingApply} unsaved={isDirty}
         applyPath={settings?.deployment_role === 'gateway' ? '/gateway' : '/configuration'} onSaved={fetchSettings} />
 
       {!desktop && <PasswordSettings />}
@@ -1237,21 +1328,53 @@ export default function Settings() {
       )}
 
       {/* 底部浮动保存栏 */}
-      <div className="sticky bottom-4 z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[4px] border border-default-200 dark:border-white/[0.1] bg-content1/95 backdrop-blur-md shadow-2xl">
-        <div className="flex items-center gap-2.5 font-mono text-xs text-default-500">
-          <Terminal className="w-4 h-4 text-interface-orange shrink-0" />
-          <span>修改设置后请点击保存，配置将写入后端持久化存储。</span>
+      <div className={`sticky bottom-4 z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[4px] border backdrop-blur-md shadow-2xl ${isDirty
+        ? 'border-amber-500/60 bg-amber-50/95 dark:bg-amber-950/60'
+        : 'border-default-200 dark:border-white/[0.1] bg-content1/95'}`}>
+        <div className="flex items-start gap-2.5 font-mono text-xs text-default-500 min-w-0">
+          {isDirty ? (
+            <>
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5 animate-pulse" />
+              <div className="min-w-0">
+                <p className="font-semibold text-amber-700 dark:text-amber-300">
+                  有 {changedKeys.length} 项修改尚未保存，点击右侧"保存所有设置"后才会生效。
+                </p>
+                <p className="mt-1 text-[11px] break-words">未保存的修改：{changeSummary}</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <Terminal className="w-4 h-4 text-interface-orange shrink-0" />
+              <span>当前设置与已保存内容一致。修改设置后请点击保存，配置将写入后端持久化存储。</span>
+            </>
+          )}
         </div>
-        <Button
-          color="primary"
-          size="sm"
-          className="font-mono text-xs font-semibold rounded-[3px] bg-interface-orange text-white shadow-geek-glow px-6 shrink-0"
-          startContent={<Save className="w-3.5 h-3.5" />}
-          isLoading={saving}
-          onPress={handleSave}
-        >
-          保存所有设置
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          {isDirty && (
+            <Button
+              size="sm"
+              variant="light"
+              className="font-mono text-xs rounded-[3px] text-default-600 dark:text-zinc-300"
+              startContent={<RotateCcw className="w-3.5 h-3.5" />}
+              isDisabled={saving}
+              onPress={handleDiscard}
+            >
+              放弃修改
+            </Button>
+          )}
+          <Button
+            color="primary"
+            size="sm"
+            className={`font-mono text-xs font-semibold rounded-[3px] px-6 ${isDirty
+              ? 'bg-interface-orange text-white shadow-geek-glow'
+              : 'bg-default-100 dark:bg-white/[0.06] text-default-500'}`}
+            startContent={<Save className="w-3.5 h-3.5" />}
+            isLoading={saving}
+            onPress={handleSave}
+          >
+            保存所有设置
+          </Button>
+        </div>
       </div>
 
       {/* 内核下载模态框 */}
