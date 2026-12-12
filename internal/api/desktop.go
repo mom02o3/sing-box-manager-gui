@@ -86,6 +86,23 @@ func (s *Server) startInstalledDesktopCore() error {
 	if s.processManager.IsRunning() {
 		return nil
 	}
+	previousJail := s.jailEnabled()
+	// 先按当前设置对账 jail 持有者（开启时创建，关闭时停持有者并清理 pid 文件）。
+	if err := s.prepareJail(); err != nil {
+		return err
+	}
+	jailTurnedOn := s.jailActive() && !previousJail
+	if err := s.startDesktopCoreAfterJail(); err != nil {
+		if jailTurnedOn {
+			// 启用 jail 后渲染或启动失败：回滚到关闭状态，避免设置与运行状态不一致。
+			s.rollbackJail(previousJail)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Server) startDesktopCoreAfterJail() error {
 	settings := s.store.GetSettings()
 	previousSecret := settings.ClashAPISecret
 	if err := ensureDesktopControlSecret(settings); err != nil {
@@ -105,6 +122,11 @@ func (s *Server) startInstalledDesktopCore() error {
 		}
 	} else if err != nil {
 		return err
+	} else if s.jailActive() {
+		// 持有者是本次启动新建的，pid 与已应用配置里的 path 不同，必须按新 pid 重新渲染。
+		if err := s.applyManagedConfig(); err != nil {
+			return err
+		}
 	}
 	if err := s.processManager.Start(); err != nil {
 		return err

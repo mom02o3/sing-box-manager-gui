@@ -53,6 +53,11 @@ type ProcessManager struct {
 	versionOut                                string
 
 	tunSession desktopTunSession // guarded by opMu
+	// jail 持有者与开关：仅 Linux 桌面应用会构造持有者，其他模式保持 nil，不碰 per-uid 的 jail pid 文件。
+	jail        *JailNetns // guarded by opMu
+	jailEnabled bool       // guarded by opMu
+	// coreJob 是 Windows 桌面用于“关闭句柄即终止内核”的 Job Object；其他平台恒为 0。
+	coreJob uintptr // guarded by mu
 }
 
 // versionKey 标识内核二进制；替换或更新文件后自动失效，避免状态轮询反复启动子进程。
@@ -63,16 +68,18 @@ type versionKey struct {
 }
 
 func NewProcessManager(singboxPath, configPath, dataDir string) *ProcessManager {
-	// 首次启动可能需要下载规则集；仍要求持续存活和本地 API 就绪，但给冷启动留出时间。
-	pm := &ProcessManager{singboxPath: absolutePath(singboxPath), configPath: absolutePath(configPath), dataDir: absolutePath(dataDir), maxLogs: 1000, healthWindow: time.Second, healthTimeout: 30 * time.Second, inspect: inspectProcess}
-	pm.pidFile = filepath.Join(pm.dataDir, "singbox.pid")
-	pm.recoverProcess()
-	return pm
+	return newProcessManager(singboxPath, configPath, dataDir, false)
 }
 
 func NewDesktopProcessManager(singboxPath, configPath, dataDir string) *ProcessManager {
-	pm := NewProcessManager(singboxPath, configPath, dataDir)
-	pm.desktop = true
+	return newProcessManager(singboxPath, configPath, dataDir, true)
+}
+
+func newProcessManager(singboxPath, configPath, dataDir string, desktop bool) *ProcessManager {
+	// 首次启动可能需要下载规则集；仍要求持续存活和本地 API 就绪，但给冷启动留出时间。
+	pm := &ProcessManager{singboxPath: absolutePath(singboxPath), configPath: absolutePath(configPath), dataDir: absolutePath(dataDir), desktop: desktop, maxLogs: 1000, healthWindow: time.Second, healthTimeout: 30 * time.Second, inspect: inspectProcess}
+	pm.pidFile = filepath.Join(pm.dataDir, "singbox.pid")
+	pm.recoverProcess()
 	return pm
 }
 
@@ -142,6 +149,16 @@ func (pm *ProcessManager) recoverProcess() {
 	live.ConfigHash = saved.ConfigHash
 	if err != nil || !pm.expected(live) || (saved.Created != 0 && !saved.matches(live)) {
 		// 不删除可能属于另一个配置实例的身份文件。
+		return
+	}
+	if pm.desktop {
+		// 4.1：桌面模式不接管上一实例，发现它仍在运行就停掉。
+		if err := pm.stopProcess(live); err != nil {
+			logger.Printf("停止上一实例失败: %v", err)
+		}
+		if err := os.Remove(pm.pidFile); err != nil && !os.IsNotExist(err) {
+			logger.Printf("删除上一实例 pid 文件失败: %v", err)
+		}
 		return
 	}
 	pm.mu.Lock()
@@ -219,15 +236,37 @@ func (pm *ProcessManager) start() error {
 	if err := pm.validatePlatformConfig(raw); err != nil {
 		return err
 	}
-	useTunHelper := pm.desktop && desktopTunAuthorizationAvailable() &&
-		configHasTun(raw) && !tuncap.DetectDesktop(pm.singboxPath).Available
+	configuredJail := configJailNetnsPath(raw)
+	jailInConfig := configuredJail != "" || configHasJailInbound(raw)
+	if pm.jailEnabled && configHasHostTun(raw) {
+		return fmt.Errorf("jail 与宿主 TUN 入站不能同时启用，请先关闭其中一个")
+	}
+	useTunHelper := pm.desktop && !pm.jailEnabled && desktopTunAuthorizationAvailable() &&
+		configHasHostTun(raw) && !tuncap.DetectDesktop(pm.singboxPath).Available
 	if useTunHelper && pm.tunSession == nil {
 		return fmt.Errorf("请先在桌面应用中授权 TUN")
 	}
 	if err := pm.checkDesktopTunCandidate(raw); err != nil {
 		return err
 	}
-	cmd := exec.Command(pm.singboxPath, "run", "-c", pm.configPath)
+	var cmd *exec.Cmd
+	switch {
+	case pm.jailEnabled:
+		if pm.jail == nil || !pm.jail.Running() {
+			return fmt.Errorf("jail 持有者未就绪")
+		}
+		// 已应用配置必须指向当前持有者，否则可能挂到被复用 pid 的命名空间上。
+		if configuredJail != pm.jail.Path() {
+			return fmt.Errorf("已应用配置里的 jail 命名空间（%s）与当前持有者（%s）不一致，请重新应用配置", configuredJail, pm.jail.Path())
+		}
+		// sing-box 必须在持有者的用户命名空间里启动，否则在 jail 命名空间建 tun 会报 operation not permitted。
+		cmd = exec.Command("nsenter", "-t", strconv.Itoa(pm.jail.Pid()), "-U", "--preserve-credentials", "--", pm.singboxPath, "run", "-c", pm.configPath)
+	case jailInConfig:
+		// jail 已关闭但已应用配置仍引用 jail 命名空间：不能裸跑，否则会挂到失效或被复用的 pid 上。
+		return fmt.Errorf("已应用配置仍包含 jail 命名空间，但 jail 已关闭，请重新应用配置")
+	default:
+		cmd = exec.Command(pm.singboxPath, "run", "-c", pm.configPath)
+	}
 	cmd.Dir = pm.dataDir
 	pm.prepareCoreProcess(cmd)
 	output, err := pm.startLogRelay()
@@ -254,11 +293,17 @@ func (pm *ProcessManager) start() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动 sing-box 失败: %w", err)
 	}
+	if err := pm.adoptCoreProcess(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("把 sing-box 交给进程管理器失败: %w", err)
+	}
 	// 只对刚启动且持有句柄的子进程进行失败清理。
-	id, err := pm.inspect(cmd.Process.Pid)
+	id, err := pm.inspectStarted(cmd.Process.Pid, pm.jailEnabled)
 	if err != nil || !pm.expected(id) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		pm.closeCoreJob()
 		return fmt.Errorf("启动后的进程身份验证失败: %v", err)
 	}
 	hash := sha256.Sum256(raw)
@@ -272,11 +317,13 @@ func (pm *ProcessManager) start() error {
 		pm.clearIdentity(id)
 		return fmt.Errorf("保存进程身份失败: %w", err)
 	}
-	go func() { _ = cmd.Wait(); pm.clearIdentity(id) }()
+	go func() { _ = cmd.Wait(); pm.clearIdentity(id); pm.closeCoreJob() }()
 	return nil
 }
 
 func (pm *ProcessManager) stop() error {
+	// 关闭 Job Object 句柄会终止仍在运行的内核（Windows 桌面 4.1）。
+	defer pm.closeCoreJob()
 	id := pm.currentIdentity()
 	if id.PID == 0 {
 		return nil
@@ -871,5 +918,103 @@ func (pm *ProcessManager) startLogRelay() (*os.File, error) {
 	case <-time.After(3 * time.Second):
 		output.Close()
 		return nil, fmt.Errorf("日志转发器就绪超时")
+	}
+}
+
+// JailAvailable 仅 Linux 桌面应用提供 jail 功能。
+func (pm *ProcessManager) JailAvailable() bool {
+	return pm.desktop && JailSupported() == nil
+}
+
+// SetJailEnabled 记录开关；实际持有者由 EnsureJail 创建或停止。
+func (pm *ProcessManager) SetJailEnabled(enabled bool) {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	pm.jailEnabled = enabled && pm.JailAvailable()
+}
+
+// JailEnabled 返回当前生效的开关。
+func (pm *ProcessManager) JailEnabled() bool {
+	pm.opMu.RLock()
+	defer pm.opMu.RUnlock()
+	return pm.jailEnabled
+}
+
+// EnsureJail 按开关对账：开启时创建持有者并写 pid 文件，关闭时停持有者并清理 pid 文件。
+// 非 Linux 桌面既不构造持有者，也不碰 per-uid 的 pid 文件。
+func (pm *ProcessManager) EnsureJail() error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	return pm.ensureJailLocked()
+}
+
+func (pm *ProcessManager) ensureJailLocked() error {
+	if pm.jailEnabled {
+		if pm.jail == nil {
+			pm.jail = NewJailNetns()
+		}
+		return pm.jail.Start()
+	}
+	if !pm.jailPlatform() {
+		return nil
+	}
+	if pm.jail == nil {
+		pm.jail = NewJailNetns()
+	}
+	return pm.jail.Disable()
+}
+
+// jailPlatform 表示本进程是 Linux 桌面：只有它才会构造持有者、读写 per-uid 的 jail 文件。
+func (pm *ProcessManager) jailPlatform() bool { return pm.desktop && jailPlatformSupported }
+
+// StopJail 停持有者并清理 pid 文件（桌面退出路径调用），不改 disabled 标记：
+// 标记反映的是开关设置，sbm 退出不代表用户关掉了功能。
+func (pm *ProcessManager) StopJail() error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	pm.jailEnabled = false
+	if !pm.jailPlatform() {
+		return nil
+	}
+	if pm.jail == nil {
+		pm.jail = NewJailNetns()
+	}
+	if pm.jail.Pid() > 0 {
+		return pm.jail.Stop()
+	}
+	return pm.jail.CleanupStale()
+}
+
+// JailPath 返回持有者的网络命名空间路径；未启用或未就绪时为空。
+func (pm *ProcessManager) JailPath() string {
+	pm.opMu.RLock()
+	defer pm.opMu.RUnlock()
+	if !pm.jailEnabled || pm.jail == nil {
+		return ""
+	}
+	return pm.jail.Path()
+}
+
+// inspectStarted 读取新启动进程的身份；nsenter 包装时要等它 exec 成 sing-box。
+func (pm *ProcessManager) inspectStarted(pid int, waitForExec bool) (processIdentity, error) {
+	if !waitForExec {
+		return pm.inspect(pid)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	var lastErr error
+	for {
+		id, err := pm.inspect(pid)
+		switch {
+		case err != nil:
+			lastErr = err
+		case !pm.expected(id):
+			lastErr = fmt.Errorf("进程身份与本管理器不符")
+		default:
+			return id, nil
+		}
+		if time.Now().After(deadline) {
+			return processIdentity{}, lastErr
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

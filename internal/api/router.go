@@ -124,6 +124,10 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	if s.desktop {
 		s.tunCapability = processManager.DesktopTunCapability
 	}
+	// jail 只在 Linux 桌面可用；其他模式由存储守卫把开关强制为 false（读写都覆盖，且不报错）。
+	if guard := jailSettingsGuard(s.jailAvailable()); guard != nil {
+		store.SetSettingsGuard(guard)
+	}
 	s.subService = service.NewSubscriptionService(store, s.subscriptionProxyURL)
 	s.scheduler = service.NewScheduler(store, s.subService)
 
@@ -229,6 +233,7 @@ func (s *Server) setupRoutes() {
 			api.POST("/desktop/tun/authorize", s.authorizeDesktopTun)
 			api.GET("/desktop/tun", s.getDesktopTun)
 			api.PUT("/desktop/tun", s.setDesktopTun)
+			api.GET("/desktop/jail", s.getDesktopJail)
 		} else {
 			api.POST("/auth/password", s.changePassword)
 			s.setupAgentAdminRoutes(api)
@@ -838,6 +843,10 @@ func (s *Server) updateSettings(c *gin.Context) {
 	if s.desktop {
 		settings.WebPort = previous.WebPort
 	}
+	// jail 只在 Linux 桌面可用；其他模式不报错，直接按关闭处理（存储守卫同样会强制为 false）。
+	if !s.jailAvailable() {
+		settings.JailNetns = false
+	}
 	if settings.DeploymentRole != previous.DeploymentRole || !reflect.DeepEqual(settings.Gateway, previous.Gateway) {
 		c.JSON(400, gin.H{"error": "请从部署与网关页面保存角色并显式应用"})
 		return
@@ -864,6 +873,15 @@ func (s *Server) updateSettings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	// jail 开关变化时先对账持有者；失败就回滚开关，避免设置与运行状态不一致。
+	jailTurnedOn := settings.JailNetns && !previous.JailNetns
+	if settings.JailNetns != previous.JailNetns {
+		if err := s.prepareJail(); err != nil {
+			s.rollbackJail(previous.JailNetns)
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
 
 	// 更新进程管理器的配置路径（sing-box 路径是固定的，无需更新）
 	s.processManager.SetConfigPath(s.resolvePath(settings.ConfigPath))
@@ -873,6 +891,12 @@ func (s *Server) updateSettings(c *gin.Context) {
 
 	// 自动应用配置
 	if err := s.autoApplyConfig(); err != nil {
+		if jailTurnedOn {
+			// 启用 jail 后应用失败：回滚到关闭状态，避免设置与运行状态不一致。
+			s.rollbackJail(previous.JailNetns)
+			c.JSON(http.StatusBadRequest, gin.H{"error": "启用 jail 后应用配置失败，已回滚：" + err.Error()})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"data": settings, "warning": "更新成功，但自动应用配置失败: " + err.Error()})
 		return
 	}

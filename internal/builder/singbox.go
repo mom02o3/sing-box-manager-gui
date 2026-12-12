@@ -25,7 +25,21 @@ type SingBoxConfig struct {
 	Outbounds    []Outbound          `json:"outbounds"`
 	Route        *RouteConfig        `json:"route,omitempty"`
 	Experimental *ExperimentalConfig `json:"experimental,omitempty"`
+	NetworkNamespaces []NetworkNamespace `json:"network_namespaces,omitempty"`
 }
+
+// NetworkNamespace 附加到已存在的网络命名空间（sing-box 1.14 的 type: "default"）。
+type NetworkNamespace struct {
+	Type string `json:"type"`
+	Tag  string `json:"tag"`
+	Path string `json:"path,omitempty"`
+}
+
+// jail 相关标签：配置生成、进程管理器与补丁策略共用。
+const (
+	JailNetnsTag = "jail"
+	JailTunTag   = "jail-tun"
+)
 
 // LogConfig 日志配置
 type LogConfig struct {
@@ -94,6 +108,7 @@ type Inbound struct {
 	Stack                    string   `json:"stack,omitempty"`
 	Sniff                    bool     `json:"sniff,omitempty"`
 	SniffOverrideDestination bool     `json:"sniff_override_destination,omitempty"`
+	Netns                    string   `json:"netns,omitempty"`
 }
 
 // Outbound 出站配置
@@ -172,12 +187,19 @@ type ConfigBuilder struct {
 	proxyRedirects map[string]string
 
 	windowsDesktopTun bool
+	jailNetnsPath string
 }
 
 // WithWindowsDesktopTun allows the desktop app to generate a Windows TUN config.
 // The process manager checks permissions before using it.
 func (b *ConfigBuilder) WithWindowsDesktopTun() *ConfigBuilder {
 	b.windowsDesktopTun = true
+	return b
+}
+
+// WithJailNetns 让生成的配置把 jail-tun 建在持有者的网络命名空间里（仅 Linux 桌面应用）。
+func (b *ConfigBuilder) WithJailNetns(path string) *ConfigBuilder {
+	b.jailNetnsPath = path
 	return b
 }
 
@@ -237,6 +259,11 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 		Inbounds:  b.buildInbounds(),
 		Outbounds: b.buildOutbounds(),
 		Route:     b.buildRoute(),
+	}
+
+	if b.jailNetnsPath != "" {
+		config.NetworkNamespaces = []NetworkNamespace{{Type: "default", Tag: JailNetnsTag, Path: b.jailNetnsPath}}
+		config.Inbounds = append(config.Inbounds, jailTunInbound())
 	}
 
 	// 添加 Clash API 支持
@@ -1090,5 +1117,19 @@ func (b *ConfigBuilder) buildExperimental() *ExperimentalConfig {
 			Path:        "cache.db",
 			StoreFakeIP: true, // 持久化 FakeIP 映射，避免重启后地址变化
 		},
+	}
+}
+
+// jailTunInbound 是建在持有者网络命名空间里的 tun 入站；jail-run 用同网段的 172.20.0.2 作 DNS。
+func jailTunInbound() Inbound {
+	return Inbound{
+		Type:          "tun",
+		Tag:           JailTunTag,
+		InterfaceName: "tun0",
+		Netns:         JailNetnsTag,
+		Address:       []string{"172.20.0.1/30"},
+		AutoRoute:     true,
+		Stack:         "gvisor",
+		DNSMode:       "hijack",
 	}
 }

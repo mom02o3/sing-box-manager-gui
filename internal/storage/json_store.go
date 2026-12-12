@@ -18,6 +18,8 @@ type JSONStore struct {
 	data    *AppData
 	// persisted 保存最近一次成功落盘的字节，写入失败时据此回滚，避免常驻第二份对象副本。
 	persisted []byte
+	// settingsGuard 在读写设置时强制改写不允许生效的字段（见 SetSettingsGuard）。
+	settingsGuard func(*Settings)
 }
 
 // NewJSONStore 创建新的 JSON 存储
@@ -425,7 +427,11 @@ func (s *JSONStore) UpdateRuleGroup(ruleGroup RuleGroup) error {
 func (s *JSONStore) GetSettings() *Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return clone(s.data.Settings)
+	settings := clone(s.data.Settings)
+	if s.settingsGuard != nil {
+		s.settingsGuard(settings)
+	}
+	return settings
 }
 
 // UpdateSettings 更新设置
@@ -433,8 +439,21 @@ func (s *JSONStore) UpdateSettings(settings *Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.data.Settings = clone(settings)
+	next := clone(settings)
+	if s.settingsGuard != nil {
+		s.settingsGuard(next)
+	}
+	s.data.Settings = next
 	return s.saveInternal()
+}
+
+// SetSettingsGuard 注册设置守卫：读写设置时都会先经过它。
+// 用来在不具备某项能力的模式下把对应开关强制为 false，避免备份导入或直接改数据文件把它带进来。
+// 守卫在持有存储锁时调用，必须是无副作用的纯函数。
+func (s *JSONStore) SetSettingsGuard(guard func(*Settings)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settingsGuard = guard
 }
 
 // ==================== 手动节点操作 ====================
@@ -532,7 +551,16 @@ func (s *JSONStore) GetDataDir() string {
 }
 
 // Snapshot 返回独立快照，供一致的预览和迁移事务使用。
-func (s *JSONStore) Snapshot() *AppData { s.mu.RLock(); defer s.mu.RUnlock(); return cloneData(s.data) }
+// Snapshot 返回当前数据的副本；设置守卫同样作用于副本，读取方看到的永远是一致的值。
+func (s *JSONStore) Snapshot() *AppData {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	data := cloneData(s.data)
+	if s.settingsGuard != nil && data != nil {
+		s.settingsGuard(data.Settings)
+	}
+	return data
+}
 
 func (s *JSONStore) BackupPendingApply() bool {
 	s.mu.RLock()
@@ -581,7 +609,12 @@ func (s *JSONStore) Replace(data *AppData) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.data
-	s.data = clone(data)
+	next := clone(data)
+	// 备份导入与恢复走这里，必须同样经过设置守卫。
+	if s.settingsGuard != nil && next != nil {
+		s.settingsGuard(next.Settings)
+	}
+	s.data = next
 	if err := s.saveInternal(); err != nil {
 		s.data = previous
 		return err

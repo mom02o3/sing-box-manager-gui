@@ -25,7 +25,15 @@ func (pm *ProcessManager) checkPlatformConfig(string) error { return nil }
 
 func (pm *ProcessManager) validatePlatformConfig([]byte) error { return nil }
 
-func (pm *ProcessManager) prepareCoreProcess(cmd *exec.Cmd) { detachProcess(cmd) }
+func (pm *ProcessManager) prepareCoreProcess(cmd *exec.Cmd) {
+	detachProcess(cmd)
+	pm.applyCorePdeathsig(cmd)
+}
+
+// adoptCoreProcess 与 closeCoreJob 在 Unix 上不需要 Job Object。
+func (pm *ProcessManager) adoptCoreProcess(*exec.Cmd) error { return nil }
+
+func (pm *ProcessManager) closeCoreJob() {}
 
 func inspectProcess(pid int) (processIdentity, error) {
 	if pid <= 0 {

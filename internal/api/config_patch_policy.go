@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"strings"
 
 	"github.com/xiaobei/singbox-manager/internal/builder"
 	"github.com/xiaobei/singbox-manager/internal/gateway"
@@ -145,4 +146,45 @@ func fakeIPPools(servers []map[string]any) []any {
 		}
 	}
 	return pools
+}
+
+// jailPatchConflict 在启用 jail 时拒绝补丁里再写 network_namespaces 或 jail 相关的 tun 入站，
+// 避免与设置里的开关产生重复条目。补丁文本解析失败时交给补丁管线自己报错。
+func jailPatchConflict(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var ops []struct {
+		Path  string          `json:"path"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(text), &ops); err != nil {
+		return nil
+	}
+	for _, op := range ops {
+		if op.Path == "/network_namespaces" || strings.HasPrefix(op.Path, "/network_namespaces/") {
+			return fmt.Errorf("jail 已启用，请删除补丁里的 network_namespaces，改用设置里的开关")
+		}
+		if !strings.HasPrefix(op.Path, "/inbounds") || len(op.Value) == 0 {
+			continue
+		}
+		// 标量操作也要拦：例如给已有入站加 netns 或改 tag。
+		if strings.HasSuffix(op.Path, "/netns") || strings.HasSuffix(op.Path, "/tag") {
+			var scalar string
+			if json.Unmarshal(op.Value, &scalar) == nil &&
+				(scalar == builder.JailNetnsTag || scalar == builder.JailTunTag) {
+				return fmt.Errorf("jail 已启用，请删除补丁里对 jail 入站的修改，改用设置里的开关")
+			}
+			continue
+		}
+		var inbound struct {
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
+		}
+		if json.Unmarshal(op.Value, &inbound) == nil &&
+			(inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag) {
+			return fmt.Errorf("jail 已启用，请删除补丁里的 %s 入站，改用设置里的开关", builder.JailTunTag)
+		}
+	}
+	return nil
 }

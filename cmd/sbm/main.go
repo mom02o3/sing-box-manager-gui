@@ -273,6 +273,10 @@ func run(desktop bool) error {
 			if err := server.StopDesktopCore(); err != nil {
 				logger.Printf("停止桌面内核失败: %v", err)
 			}
+			// 持有者与 sbm 同生命周期：退出时停掉并清理 pid 文件。
+			if err := processManager.StopJail(); err != nil {
+				logger.Printf("停止 jail 持有者失败: %v", err)
+			}
 		}()
 	} else {
 		server.RecoverAgentOperations()

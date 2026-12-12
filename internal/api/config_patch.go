@@ -40,6 +40,11 @@ func renderConfig(b *builder.ConfigBuilder, settings *storage.Settings, text str
 }
 
 func (s *Server) buildPatchDraft(data *storage.AppData, preview bool) (string, []configpatch.Change, error) {
+	if s.jailActive() {
+		if err := jailPatchConflict(data.PatchState().Draft); err != nil {
+			return "", nil, err
+		}
+	}
 	rendered, err := renderConfig(s.dataBuilder(data, preview), data.Settings, data.PatchState().Draft)
 	return rendered.raw, rendered.changes, err
 }
@@ -85,6 +90,13 @@ func (s *Server) saveConfigPatch(c *gin.Context) {
 	draft := strings.TrimSpace(*req.Patch)
 	if len(parsed.Changes) == 0 {
 		draft = ""
+	}
+	// jail 启用时不允许补丁再写 jail 相关条目，保存阶段就拒绝。
+	if s.jailActive() {
+		if err := jailPatchConflict(draft); err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	patch := previous
 	patch.Draft = draft

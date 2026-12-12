@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unsafe"
 
 	"github.com/shirou/gopsutil/v3/process"
 	"github.com/xiaobei/singbox-manager/internal/tuncap"
@@ -166,4 +167,61 @@ func interruptCore(handle windows.Handle, pid uint32) bool {
 	}
 	state, err := windows.WaitForSingleObject(handle, 5000)
 	return err == nil && state == windows.WAIT_OBJECT_0
+}
+
+// adoptCoreProcess 把刚启动的内核放进“关闭句柄即终止”的 Job Object（4.1，仅桌面模式）。
+// TUN runner 自己管理 Job Object，因此只有不走 helper 的启动路径会走到这里。
+func (pm *ProcessManager) adoptCoreProcess(cmd *exec.Cmd) error {
+	if !pm.desktop {
+		return nil
+	}
+	job, err := newKillOnCloseJob()
+	if err != nil {
+		return err
+	}
+	var assignErr error
+	handleErr := cmd.Process.WithHandle(func(handle uintptr) {
+		assignErr = windows.AssignProcessToJobObject(job, windows.Handle(handle))
+	})
+	if handleErr != nil || assignErr != nil {
+		windows.CloseHandle(job)
+		if handleErr != nil {
+			return handleErr
+		}
+		return assignErr
+	}
+	pm.mu.Lock()
+	if pm.coreJob != 0 {
+		windows.CloseHandle(windows.Handle(pm.coreJob))
+	}
+	pm.coreJob = uintptr(job)
+	pm.mu.Unlock()
+	return nil
+}
+
+// closeCoreJob 关闭 Job Object 句柄；句柄关闭会终止仍在运行的内核。
+func (pm *ProcessManager) closeCoreJob() {
+	pm.mu.Lock()
+	job := pm.coreJob
+	pm.coreJob = 0
+	pm.mu.Unlock()
+	if job != 0 {
+		windows.CloseHandle(windows.Handle(job))
+	}
+}
+
+// newKillOnCloseJob 创建带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 的 Job Object。
+func newKillOnCloseJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		windows.CloseHandle(job)
+		return 0, err
+	}
+	return job, nil
 }

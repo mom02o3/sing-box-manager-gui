@@ -57,6 +57,12 @@ func startManager(dataDir string) (*managerProcess, error) {
 		binary = filepath.Join(resources, runtime.GOOS+"-"+runtime.GOARCH, name)
 	}
 	cmd := exec.Command(binary, "--internal-desktop", dataDir)
+	jailRun := filepath.Join(filepath.Dir(binary), "jail-run")
+	if _, err := os.Stat(jailRun); os.IsNotExist(err) {
+		jailRun = filepath.Join(resources, runtime.GOOS+"-"+runtime.GOARCH, "jail-run")
+	}
+	// 内置 sbm 用它定位随包分发的 jail-run（仅 Linux 桌面会用到）。
+	cmd.Env = append(os.Environ(), "SBM_JAIL_RUN_SOURCE="+jailRun)
 	control, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

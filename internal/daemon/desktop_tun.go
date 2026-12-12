@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/xiaobei/singbox-manager/internal/tuncap"
+	"github.com/xiaobei/singbox-manager/internal/builder"
 )
 
 const (
@@ -105,6 +106,72 @@ func configHasTun(raw []byte) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// configHasJailInbound 报告配置里是否存在 jail 相关的 tun 入站。
+func configHasJailInbound(raw []byte) bool {
+	var config struct {
+		Inbounds []struct {
+			Type  string `json:"type"`
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return false
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Type != "tun" {
+			continue
+		}
+		if inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag {
+			return true
+		}
+	}
+	return false
+}
+
+// configJailNetnsPath 返回配置里 jail 命名空间的 path（没有则为空）。
+func configJailNetnsPath(raw []byte) string {
+	var config struct {
+		NetworkNamespaces []struct {
+			Tag  string `json:"tag"`
+			Path string `json:"path"`
+		} `json:"network_namespaces"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return ""
+	}
+	for _, ns := range config.NetworkNamespaces {
+		if ns.Tag == builder.JailNetnsTag {
+			return ns.Path
+		}
+	}
+	return ""
+}
+
+// configHasHostTun 报告配置里是否存在宿主网络命名空间里的 tun 入站；jail-tun 不算。
+func configHasHostTun(raw []byte) bool {
+	var config struct {
+		Inbounds []struct {
+			Type  string `json:"type"`
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return false
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Type != "tun" {
+			continue
+		}
+		if inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag {
+			continue
+		}
+		return true
 	}
 	return false
 }

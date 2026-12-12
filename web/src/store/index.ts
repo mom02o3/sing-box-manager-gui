@@ -110,6 +110,7 @@ export interface Settings {
   config_path: string;
   mixed_port: number;
   tun_enabled: boolean;
+  jail_netns?: boolean;         // 仅 Linux 桌面可用；其他模式恒为 false
   allow_lan: boolean;              // 允许局域网访问
   proxy_dns: string;
   direct_dns: string;

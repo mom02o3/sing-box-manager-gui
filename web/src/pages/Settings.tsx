@@ -111,6 +111,17 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [coreAutoStart, setCoreAutoStart] = useState<boolean | null>(null);
   const [savingCoreAutoStart, setSavingCoreAutoStart] = useState(false);
+  // jail（仅 Linux 桌面）：能力与开关由 /desktop/jail 提供
+  const [jailInfo, setJailInfo] = useState<{ available: boolean; enabled: boolean; reason: string; installed_path?: string } | null>(null);
+
+  const fetchJailInfo = useCallback(async () => {
+    try {
+      const res = await kernelApi.getDesktopJail();
+      setJailInfo(res.data.data);
+    } catch {
+      // 探测失败时保留上一次的结果：不能在未知状态下把用户已开启的 jail 提交成关闭。
+    }
+  }, []);
 
   const fetchKernelInfo = useCallback(async () => {
     try {
@@ -126,7 +137,8 @@ export default function Settings() {
     if (!desktop) fetchDaemonStatus();
     fetchKernelInfo();
     fetchSystemHosts();
-  }, [desktop, fetchSettings, fetchKernelInfo]);
+    if (desktop) void fetchJailInfo();
+  }, [desktop, fetchSettings, fetchKernelInfo, fetchJailInfo]);
 
   useEffect(() => {
     if (settings) {
@@ -326,7 +338,13 @@ export default function Settings() {
         await updateSettings({
           ...formData,
           tun_enabled: formData.tun_enabled && (desktop || kernelInfo?.tun?.available === true),
+          // jail 只在 Linux 桌面可用：确认不可用时按关闭提交；能力探测失败时保持原值，
+          // 避免一次无关的保存把已开启的 jail 关掉（后端守卫仍会在不可用模式强制为 false）。
+          jail_netns: jailInfo === null
+            ? !!formData.jail_netns
+            : (desktop && jailInfo.available === true ? !!formData.jail_netns : false),
         });
+        if (desktop) void fetchJailInfo();
         toast.success('设置已持久化保存');
       } catch (error) {
         toast.error(errorMessage(error, '保存设置失败'));
@@ -727,6 +745,26 @@ export default function Settings() {
                 }}
               />
             </div>
+
+            {desktop && jailInfo?.available && (
+              <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-mono text-xs font-semibold text-zinc-200">jail 网络命名空间</p>
+                  <p className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
+                    由 sbm 持有独立的网络命名空间；应用配置重启 sing-box 时，jail 里的应用不需要重启。
+                    开启后会把 jail-run 安装到 {jailInfo.installed_path || '~/.local/bin/jail-run'}。
+                  </p>
+                </div>
+                <Switch
+                  size="sm"
+                  isSelected={!!formData.jail_netns}
+                  onValueChange={(enabled) => setFormData({ ...formData, jail_netns: enabled })}
+                  classNames={{
+                    wrapper: 'group-data-[selected=true]:bg-[#ff5722]',
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between">

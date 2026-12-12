@@ -133,6 +133,21 @@ static void disabled_marker_path(char *out, size_t size) {
     snprintf(out, size, "%.*s/sbm-jail.disabled", (int)dir, pidfile);
 }
 
+static bool disabled_marker_exists(void) {
+    char path[PATH_MAX];
+    // 与 sbm 写入的位置对齐：优先 $XDG_RUNTIME_DIR，其次 /run/user/<uid>，再看 pid 文件所在目录
+    // （JAIL_PIDFILE 被覆盖时 sbm 仍写前两处）。
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime && *runtime) {
+        snprintf(path, sizeof path, "%s/sbm-jail.disabled", runtime);
+        if (access(path, F_OK) == 0) return true;
+    }
+    snprintf(path, sizeof path, "/run/user/%u/sbm-jail.disabled", (unsigned)getuid());
+    if (access(path, F_OK) == 0) return true;
+    disabled_marker_path(path, sizeof path);
+    return access(path, F_OK) == 0;
+}
+
 static bool read_ns_link(pid_t pid, const char *name, char *out, size_t size) {
     char path[64];
     if (pid == 0)
@@ -361,9 +376,7 @@ static enum probe_result probe(struct pidinfo *info, char *msg, size_t size) {
     char raw[8192];
     if (read_file(path, raw, sizeof raw) < 0) {
         if (errno == ENOENT) {
-            char marker[PATH_MAX];
-            disabled_marker_path(marker, sizeof marker);
-            if (access(marker, F_OK) == 0) {
+            if (disabled_marker_exists()) {
                 snprintf(msg, size, "jail 已在桌面应用中关闭");
                 return PROBE_FATAL;
             }

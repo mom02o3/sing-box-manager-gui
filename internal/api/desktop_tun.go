@@ -24,7 +24,7 @@ func (s *Server) getDesktopTun(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "无法读取已应用配置"})
 		return
 	}
-	c.JSON(200, gin.H{"enabled": hasTunInbound(raw) && s.processManager.IsRunning()})
+	c.JSON(200, gin.H{"enabled": hasHostTunInbound(raw) && s.processManager.IsRunning()})
 }
 
 func (s *Server) setDesktopTun(c *gin.Context) {
@@ -64,6 +64,10 @@ func (s *Server) setDesktopTun(c *gin.Context) {
 }
 
 func (s *Server) applyDesktopTunMode(enabled bool) error {
+	// jail 与宿主 TUN 互斥：切换宿主 TUN 会重写已应用配置里的 tun 入站。
+	if s.jailActive() {
+		return fmt.Errorf("jail 启用时不能切换宿主 TUN，请先在设置里关闭 jail")
+	}
 	previous := s.store.GetSettings()
 	settings := *previous
 	settings.TunEnabled = enabled
@@ -71,7 +75,7 @@ func (s *Server) applyDesktopTunMode(enabled bool) error {
 	var candidate []byte
 	switch {
 	case err == nil:
-		if hasTunInbound(raw) != enabled {
+		if hasHostTunInbound(raw) != enabled {
 			version, _ := s.processManager.Version()
 			candidate, err = toggleAppliedTun(raw, enabled, version)
 		}
@@ -113,6 +117,30 @@ func (s *Server) applyDesktopTunMode(enabled bool) error {
 	return err
 }
 
+// hasHostTunInbound 报告已应用配置里是否存在宿主网络命名空间的 tun 入站；jail-tun 不算。
+func hasHostTunInbound(raw []byte) bool {
+	var config struct {
+		Inbounds []struct {
+			Type  string `json:"type"`
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(raw, &config) != nil {
+		return false
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Type != "tun" {
+			continue
+		}
+		if inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // Change the applied inbounds without publishing unrelated settings or policy drafts.
 func toggleAppliedTun(raw []byte, enabled bool, version string) ([]byte, error) {
 	var config map[string]json.RawMessage
@@ -128,12 +156,15 @@ func toggleAppliedTun(raw []byte, enabled bool, version string) ([]byte, error) 
 	next := make([]json.RawMessage, 0, len(inbounds)+1)
 	for _, value := range inbounds {
 		var inbound struct {
-			Type string `json:"type"`
+			Type  string `json:"type"`
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
 		}
 		if err := json.Unmarshal(value, &inbound); err != nil {
 			return nil, err
 		}
-		if inbound.Type != "tun" {
+		// jail 相关的 tun 入站不属于宿主 TUN 开关，保留不动。
+		if inbound.Type != "tun" || inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag {
 			next = append(next, value)
 		}
 	}

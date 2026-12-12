@@ -58,6 +58,11 @@ func (s *Server) buildSettings(settings *storage.Settings, preview bool) (string
 }
 
 func (s *Server) buildData(data *storage.AppData, preview bool) (string, error) {
+	if s.jailActive() {
+		if err := jailPatchConflict(data.PatchState().Published); err != nil {
+			return "", err
+		}
+	}
 	return buildPublishedConfig(s.dataBuilder(data, preview), data)
 }
 
@@ -72,6 +77,12 @@ func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.Confi
 		WithPlatform(s.platform).WithCustomRuleSets(data.CustomRuleSets)
 	if s.desktop {
 		b.WithWindowsDesktopTun()
+	}
+	// jail 开启且持有者就绪时，把 jail-tun 建在持有者的网络命名空间里。
+	if manager := s.jailManager(); manager != nil {
+		if path := manager.JailPath(); path != "" {
+			b.WithJailNetns(path)
+		}
 	}
 	if version, err := s.processManager.Version(); err == nil {
 		b.WithSingBoxVersion(version)

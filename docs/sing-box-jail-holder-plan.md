@@ -219,7 +219,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 - 轮询 pid 文件 + 持有者 + `tun0`,间隔 500ms;首次向 stderr 打印一行提示,之后静默,就绪后进入。
 - `--wait` 不带时长则一直等;`--wait=<时长>` 到点以 125 退出。
 - 等待期间不进入命名空间、不持有资源;它只解决"启动时刻还没就绪",不解决 sbm 重启后命名空间更替(旧应用被困是已知限制)。
-- 可选改进:sbm 在功能关闭时写 `/run/user/<uid>/sbm-jail.disabled`,jail-run 见到它就能把"已在桌面应用里关闭"和"sbm 没运行"分开报;不写这个文件时合并成一句提示。若实现,同样只有 Linux 桌面写,服务模式不碰。
+- `sbm-jail.disabled` 标记(已实现):Linux 桌面在开关关闭时写 `$XDG_RUNTIME_DIR/sbm-jail.disabled`(内容为时间戳),开关打开时删除;只有 Linux 桌面读写它,服务模式不碰。jail-run 在 pid 文件缺失时据此区分"jail 已在桌面应用中关闭"(立即 125,带 `--wait` 也不等待)和"jail 未启用或 sbm 未运行"。桌面退出路径不改这个标记——它反映的是开关设置,不是进程是否在跑。
 
 **执行(单进程 C,已用原型实测):** 写私有 resolv.conf(`nameserver 172.20.0.2` + `options timeout:3 attempts:2`,`JAIL_DNS` 可覆盖),临时文件优先放 `$XDG_RUNTIME_DIR`(每用户独立),不可用时才回退 `/tmp` 且文件名带 uid;然后在同一进程里依次:
 
@@ -240,7 +240,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 - **跨用户不可用**:其他用户即使拿到 `jail-run` 也进不去别人的 jail,属主校验会先报"持有者属于其他用户"。
 - 源文件定位:优先环境变量 `SBM_JAIL_RUN_SOURCE`(由 `desktop/manager.go` 启动内置 sbm 时传入),否则取 `os.Executable()` 同目录的 `jail-run`;两者都没有时,启用开关报错"未找到 jail-run 组件"。
 - 目标:`~/.local/bin/jail-run`,目录不存在则创建;写入用同目录临时文件 + `rename`,权限 0755。
-- 标记文件 `~/.local/bin/.sbm-jail-run.json`(version、sha256、installed_at):sha256 一致则跳过,不一致(升级)则覆盖。
+- 标记文件 `~/.local/bin/.sbm-jail-run.json`(version=安装它的 sbm 版本、sha256、installed_at、source):sha256 一致则跳过,不一致(升级)则覆盖;version 只用于排查,是否重装以 sha256 为准。
 - 目标已存在但没有标记文件(用户自己的脚本):先备份为 `~/.local/bin/jail-run.pre-sbm`(备份已存在则不覆盖),再安装,并在日志与设置页提示。
 - 不擅自修改 PATH;`~/.local/bin` 不在 PATH 时提示用户自行加入,设置页同时显示绝对路径。
 - 关闭功能或卸载应用时不删除已安装的 `jail-run`,避免破坏用户脚本和桌面项;设置页显示安装路径与版本。
@@ -274,7 +274,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 
 | 文件 | 改动 |
 |---|---|
-| `internal/daemon/jailnetns_linux.go`(新增) | `Start()`(起 `unshare --user --map-root-user --net --` 加看门狗脚本)、`Pid()`、`Path()`、`Stop()`、`Validate()` |
+| `internal/daemon/jailnetns_linux.go`(新增) | `Start()`(起 `unshare --user --map-root-user --net --` 加看门狗脚本,成功后删除 disabled 标记)、`Pid()`、`Path()`、`Stop()`、`Disable()`(停持有者、清理 pid 文件并写 disabled 标记)、`SetDisabled()`、`CleanupStale()`、`JailSupported()` |
 | `internal/daemon/jailnetns_other.go`(新增) | 非 Linux 返回"不支持" |
 | `internal/daemon/process.go` | `start()` 在 `jailAvailable && 开关开启` 时用 nsenter 包装;`stop()` 与退出路径保证先停 sing-box 再停持有者;仅 Linux 桌面启动时调用对账;`jail-tun` 不触发 TUN helper;`recoverProcess` 在桌面模式(所有平台,属 4.1)改为"发现上一实例仍在运行就停掉",服务模式保持接管 |
 | `cmd/sbm/main.go` | 桌面退出路径已有 `StopDesktopCore`,补上"再停持有者、删 pid 文件";服务模式不动 |
@@ -287,7 +287,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 | `internal/api/desktop_jail.go`(新增) | `GET /api/desktop/jail`(仅桌面注册,与 `/api/desktop/tun` 同类):返回 `{available, enabled, reason}`;前端不依赖共享 settings 接口里的字段 |
 | `web/src/pages/Settings.tsx` | 用 `useDesktopMode()` 叠加 `GET /api/desktop/jail` 的 `available` 渲染开关与说明;服务模式不请求该接口 |
 | `cmd/jail-run/jailrun.c`(新增) | 单线程 C:参数解析、pid 文件解析与 `version` 校验、持有者校验(属主不符与"已消失"分开报)、读 `/proc/<holder>/net/dev` 查 `tun0`、`--wait` 轮询、`setns`(userns→netns)→`setresuid(0)`→`unshare(CLONE_NEWNS)` + `MS_REC|MS_PRIVATE` + bind mount `/etc/resolv.conf`→`unshare(CLONE_NEWUSER)` 写 `setgroups=deny`/`uid_map`/`gid_map` 映射回真实 uid→`setresuid`/`setresgid`→`execvp`;任何失败都以 125 退出,绝不降级到宿主命名空间执行 |
-| `internal/daemon/jailrun_linux.go`(新增) | `InstallJailRun()`(源定位、安装到当前用户的 `~/.local/bin`、原子写入、标记文件、备份)、`JailRunPath()`、`ValidateJailRun()`(校验源文件存在且可执行;实现无外部依赖) |
+| `internal/daemon/jailrun_linux.go`(新增) | `InstallJailRun(version)`(源定位、安装到当前用户的 `~/.local/bin`、原子写入、标记文件含 version/sha256、备份)、`JailRunTarget()`、`ValidateJailRun()`(校验源文件存在且可执行;实现无外部依赖) |
 | `internal/daemon/jailrun_other.go`(新增) | 非 Linux 返回"不支持" |
 | `desktop/cmd/stage/main.go` | linux 目标额外用 C 工具链编译 `cmd/jail-run/jailrun.c` 到 `desktop/resources/<os>-<arch>/jail-run`(amd64/arm64 交叉编译,建议静态链接);非 Linux 目标不构建 |
 | `desktop/manager.go` | 启动内置 sbm 时用环境变量 `SBM_JAIL_RUN_SOURCE` 传入 `jail-run` 路径 |
@@ -307,14 +307,14 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 7. `kill -9` 桌面应用后(Linux):sing-box 与命名空间持有者都应消失;再次启动能恢复。
 8. 关闭窗口、正常退出桌面应用后:sing-box 消失,不再有残留实例(4.1)。
 9. macOS 上 `kill -9` 桌面应用:预期 sing-box 仍存活,下次启动时被停掉并重启。这一条没有实测。
-10. 关闭功能 → 配置里不再有 `network_namespaces` 和 `jail-tun`,`jail-run` 报 pid 文件不存在。
+10. 关闭功能 → 配置里不再有 `network_namespaces` 和 `jail-tun`,持有者停止、pid 文件删除、`sbm-jail.disabled` 写入,`jail-run` 报"jail 已在桌面应用中关闭"。
 11. 同一数据目录改用服务模式启动:设置页没有该开关;`PUT /api/settings` 带 `jail_netns: true` **不报错**、字段被覆盖为 `false`;生成的配置里没有 `network_namespaces` / `jail-tun`;sing-box 不带 nsenter 前缀;`/run/user/<uid>/sbm-jail.pid` 不被读写;管理器退出后 sing-box 仍在运行且下次启动能接管。
 
 12. Linux 桌面包里存在 `jail-run`;macOS / Windows 包里没有,且不影响启动。
 13. 启用开关后 `~/.local/bin/jail-run` 被安装(0755),`~/.local/bin/.sbm-jail-run.json` 记录版本与 sha256;升级 sbm 后二进制被刷新。
 14. 已有的手工 `jail-run` 脚本被备份为 `jail-run.pre-sbm`,内容未被破坏。
 15. `jail-run -n -- ip -br link` 打印将要执行的动作;无 pid 文件、持有者消失、pid 复用、属主不符、`tun0` 未起时各自给出明确错误并以 125 退出;命令不存在或不可执行时分别以 127 / 126 退出;在卸载了 `bubblewrap`、`iproute2` 且没有 `nsenter` / `unshare` 的机器上仍可用(零外部依赖)。
-16. 关闭功能后 `jail-run` 仍在;此时执行它立即以 125 退出并提示"jail 未启用或 sbm 未运行",不执行命令。
+16. 关闭功能后 `jail-run` 仍在;此时执行它立即以 125 退出并提示"jail 已在桌面应用中关闭"(有 disabled 标记),不执行命令;删掉标记后应提示"jail 未启用或 sbm 未运行"。
 
 17. 多用户:用户 A、B 各自启用功能,各自的 pid 文件、持有者、命名空间互不干扰,各自的 `~/.local/bin/jail-run` 都能用。
 18. 用户 B 对用户 A 的 pid 文件或持有者执行 `jail-run`:明确报"持有者属于其他用户",不进入命名空间。

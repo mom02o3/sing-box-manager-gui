@@ -136,6 +136,8 @@ type Settings struct {
 	MixedPort  int  `json:"mixed_port"`  // HTTP/SOCKS5 混合端口
 	TunEnabled bool `json:"tun_enabled"` // TUN 模式
 	AllowLAN   bool `json:"allow_lan"`   // 允许局域网访问
+	// jail 网络命名空间：仅 Linux 桌面应用可用；其他模式由存储守卫强制为 false。
+	JailNetns bool `json:"jail_netns,omitempty"`
 
 	// DNS 配置
 	ProxyDNS           string      `json:"proxy_dns"`             // 代理 DNS
