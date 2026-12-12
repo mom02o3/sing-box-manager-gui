@@ -234,6 +234,12 @@ func (s *Server) setupRoutes() {
 			api.GET("/desktop/tun", s.getDesktopTun)
 			api.PUT("/desktop/tun", s.setDesktopTun)
 			api.GET("/desktop/jail", s.getDesktopJail)
+			// jail 应用管理：仅 Linux 桌面且系统支持 jail 时可用（handler 内再校验一次）。
+			api.GET("/desktop/jail/apps", s.listJailApps)
+			api.POST("/desktop/jail/apps", s.createJailApp)
+			api.POST("/desktop/jail/apps/:file/launch", s.launchJailApp)
+			api.DELETE("/desktop/jail/apps/:file", s.deleteJailApp)
+			api.GET("/desktop/jail/desktop-entries", s.listJailDesktopEntries)
 		} else {
 			api.POST("/auth/password", s.changePassword)
 			s.setupAgentAdminRoutes(api)

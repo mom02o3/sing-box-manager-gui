@@ -17,9 +17,15 @@ const Proxies = lazy(() => import('./pages/Proxies'));
 const Connections = lazy(() => import('./pages/Connections'));
 const DNSQueries = lazy(() => import('./pages/DNSQueries'));
 const Agent = lazy(() => import('./pages/Agent'));
+const JailApps = lazy(() => import('./pages/JailApps'));
 
 function ServerOnly({ children }: { children: ReactNode }) {
   return useDesktopMode() ? <Navigate to="/" replace /> : children;
+}
+
+// jail 应用管理只在桌面应用里可用；页面内部再按后端返回的能力判断是否支持。
+function DesktopOnly({ children }: { children: ReactNode }) {
+  return useDesktopMode() ? children : <Navigate to="/" replace />;
 }
 
 function App() {
@@ -39,6 +45,7 @@ function App() {
             <Route path="recent-domains" element={null} />
           </Route>
           <Route path="/settings" element={<Settings />} />
+          <Route path="/jail-apps" element={<DesktopOnly><JailApps /></DesktopOnly>} />
           <Route path="/agent" element={<ServerOnly><Agent /></ServerOnly>} />
           <Route path="/gateway" element={<ServerOnly><Gateway /></ServerOnly>} />
           <Route path="/migration" element={<Navigate to="/configuration/import" replace />} />

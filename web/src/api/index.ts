@@ -167,6 +167,29 @@ export const manualNodeApi = {
   delete: (id: string) => api.delete(`/manual-nodes/${id}`),
 };
 
+// jail 应用管理 API（仅 Linux 桌面应用可用）
+export interface JailDesktopEntry {
+  file: string;
+  path: string;
+  name: string;
+  comment: string;
+  icon: string;
+  exec: string;
+  origin: string;
+  hidden_original: boolean;
+  managed: boolean;
+  added: boolean;
+}
+
+export const jailApi = {
+  status: () => api.get('/desktop/jail'),
+  apps: () => api.get('/desktop/jail/apps'),
+  candidates: () => api.get('/desktop/jail/desktop-entries'),
+  add: (path: string, hideOriginal = false) => api.post('/desktop/jail/apps', { path, hide_original: hideOriginal }),
+  launch: (file: string) => api.post(`/desktop/jail/apps/${encodeURIComponent(file)}/launch`, {}),
+  remove: (file: string) => api.delete(`/desktop/jail/apps/${encodeURIComponent(file)}`),
+};
+
 // 内核管理 API
 export const kernelApi = {
   authorizeDesktopTun: () => api.post('/desktop/tun/authorize', {}, { timeout: 155000 }),

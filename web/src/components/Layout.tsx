@@ -19,9 +19,10 @@ import {
   LoaderCircle,
   Play,
   Square,
+  Boxes,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { authApi, errorMessage } from '../api';
+import { authApi, errorMessage, jailApi } from '../api';
 import useServiceControls from '../hooks/useServiceControls';
 import useVisibleInterval from '../hooks/useVisibleInterval';
 import { toast } from './Toast';
@@ -52,6 +53,16 @@ interface LayoutProps {
 export default function Layout({ children }: LayoutProps) {
   const desktop = useDesktopMode();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  // jail 应用管理只在 Linux 桌面应用（且系统支持 jail）里出现。
+  const [jailAvailable, setJailAvailable] = useState(false);
+
+  useEffect(() => {
+    if (!desktop) return;
+    jailApi.status()
+      .then((res) => setJailAvailable(res.data?.data?.available === true))
+      .catch(() => setJailAvailable(false));
+  }, [desktop]);
+
   const location = useLocation();
   const navigate = useNavigate();
   const { settings, fetchSettings, serviceStatus, fetchServiceStatus } = useStore();
@@ -179,6 +190,24 @@ export default function Layout({ children }: LayoutProps) {
             );
           })}
         </nav>
+        {/* jail 应用管理（原版本号位置，仅 Linux 桌面应用） */}
+        {desktop && jailAvailable && (
+          <div className="p-3 border-t border-zinc-200/80 dark:border-white/[0.08]">
+            <Link
+              to="/jail-apps"
+              onClick={() => setNavigationOpen(false)}
+              className={`group flex items-center gap-3 px-3 py-2.5 rounded-[3px] transition-all duration-150 border font-mono text-xs ${
+                location.pathname === '/jail-apps'
+                  ? 'bg-orange-500/10 text-[#ff5722] border-orange-500/30 border-l-2 border-l-[#ff5722] font-semibold dark:bg-white/[0.06] dark:text-white dark:border-white/[0.12]'
+                  : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100/80 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.03] border-transparent'
+              }`}
+            >
+              <Boxes className="size-4 text-[#ff5722]" />
+              <span className="font-sans font-medium text-sm">jail 应用管理</span>
+            </Link>
+          </div>
+        )}
+
 
         {/* 底部退出入口（仅 Web 模式） */}
         {!desktop && (
