@@ -3,7 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -52,7 +52,8 @@ func generateRandomSecret(length int) string {
 type Server struct {
 	platform          string
 	desktop           bool
-	desktopStopping   bool // guarded by operationMu
+	desktopStopping   bool              // guarded by operationMu
+	desktopProxy      desktopProxyState // guarded by operationMu
 	gateway           gatewayController
 	writeMu           sync.Mutex
 	auth              *authManager
@@ -123,6 +124,7 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 	s.tunCapability = func() tuncap.Capability { return tuncap.Detect(kernelManager.GetBinPath()) }
 	if s.desktop {
 		s.tunCapability = processManager.DesktopTunCapability
+		s.desktopProxy = newDesktopProxyState(store.GetDataDir())
 	}
 	// jail 只在 Linux 桌面可用；其他模式由存储守卫把开关强制为 false（读写都覆盖，且不报错）。
 	if guard := jailSettingsGuard(s.jailAvailable()); guard != nil {
@@ -240,6 +242,8 @@ func (s *Server) setupRoutes() {
 			api.POST("/desktop/jail/apps/:file/launch", s.launchJailApp)
 			api.DELETE("/desktop/jail/apps/:file", s.deleteJailApp)
 			api.GET("/desktop/jail/desktop-entries", s.listJailDesktopEntries)
+			api.GET("/desktop/system-proxy", s.getDesktopSystemProxy)
+			api.PUT("/desktop/system-proxy", s.setDesktopSystemProxy)
 		} else {
 			api.POST("/auth/password", s.changePassword)
 			s.setupAgentAdminRoutes(api)
@@ -527,34 +531,14 @@ func (s *Server) subscriptionProxyURL() (*url.URL, error) {
 	if !s.processManager.IsRunning() {
 		return nil, fmt.Errorf("请先启动 sing-box，再通过代理拉取订阅")
 	}
-	// 读取已应用的入站，确保修改 mixed 端口的草案不会影响拉取。
-	raw, exists, err := s.readAppliedConfig()
-	if err != nil {
-		return nil, fmt.Errorf("读取已应用配置失败: %w", err)
-	}
-	if !exists {
+	inbound, err := s.appliedMixedInbound()
+	if errors.Is(err, errNoAppliedMixedConfig) {
 		return nil, fmt.Errorf("请先应用 sing-box 配置，再通过代理拉取订阅")
 	}
-	var config struct {
-		Inbounds []builder.Inbound `json:"inbounds"`
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		return nil, fmt.Errorf("解析已应用配置失败: %w", err)
-	}
-	for _, inbound := range config.Inbounds {
-		if inbound.Tag != "mixed-in" || inbound.Type != "mixed" || inbound.ListenPort < 1 || inbound.ListenPort > 65535 {
-			continue
-		}
-		host := inbound.Listen
-		switch host {
-		case "", "0.0.0.0":
-			host = "127.0.0.1"
-		case "::":
-			host = "::1"
-		}
-		return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(inbound.ListenPort))}, nil
-	}
-	return nil, fmt.Errorf("已应用配置中缺少可用的 mixed-in 代理入站")
+	return inbound.proxyURL(), nil
 }
 
 // ==================== 过滤器 API ====================
@@ -1093,6 +1077,14 @@ func (s *Server) startService(c *gin.Context) {
 func (s *Server) stopService(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
+	if s.desktop {
+		ctx, cancel := desktopProxyWriteContext()
+		defer cancel()
+		if err := s.desktopProxy.restore(ctx); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("恢复系统代理失败: %v", err)})
+			return
+		}
+	}
 	settings := s.store.GetSettings()
 	if settings.DeploymentRole == "gateway" && gateway.Normalize(settings.Gateway).AccessMode == "dns" && settings.Gateway.Enabled {
 		s.stopDNSBypass(c)
@@ -1106,6 +1098,10 @@ func (s *Server) stopService(c *gin.Context) {
 }
 
 func (s *Server) restartService(c *gin.Context) {
+	if s.desktop {
+		s.operationMu.Lock()
+		defer s.operationMu.Unlock()
+	}
 	if s.store.GetSettings().DeploymentRole == "gateway" {
 		s.applyConfig(c)
 		return

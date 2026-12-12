@@ -15,8 +15,7 @@ import (
 )
 
 type desktopTunResult struct {
-	Enabled bool   `json:"enabled"`
-	Error   string `json:"error"`
+	Enabled bool `json:"enabled"`
 }
 
 var desktopTunClient = &http.Client{
@@ -28,7 +27,25 @@ var desktopTunClient = &http.Client{
 
 func requestDesktopTun(ctx context.Context, panel url.URL, token string, enabled *bool) (desktopTunResult, error) {
 	var result desktopTunResult
-	panel.Path = "/api/desktop/tun"
+	err := requestDesktopControl(ctx, desktopTunClient, panel, token, "/api/desktop/tun", enabled, &result)
+	return result, err
+}
+
+type desktopSystemProxyResult struct {
+	Enabled        bool   `json:"enabled"`
+	Available      bool   `json:"available"`
+	Address        string `json:"address"`
+	RestorePending bool   `json:"restore_pending"`
+}
+
+func requestDesktopSystemProxy(ctx context.Context, client *http.Client, panel url.URL, token string, enabled *bool) (desktopSystemProxyResult, error) {
+	var result desktopSystemProxyResult
+	err := requestDesktopControl(ctx, client, panel, token, "/api/desktop/system-proxy", enabled, &result)
+	return result, err
+}
+
+func requestDesktopControl(ctx context.Context, client *http.Client, panel url.URL, token, path string, enabled *bool, result any) error {
+	panel.Path = path
 	method := http.MethodGet
 	var body io.Reader
 	if enabled != nil {
@@ -37,25 +54,29 @@ func requestDesktopTun(ctx context.Context, panel url.URL, token string, enabled
 	}
 	request, err := http.NewRequestWithContext(ctx, method, panel.String(), body)
 	if err != nil {
-		return result, err
+		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.AddCookie(&http.Cookie{Name: desktopSessionCookie, Value: token})
-	response, err := desktopTunClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
-		return result, err
+		return err
 	}
 	defer response.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&result); err != nil {
-		return result, fmt.Errorf("无法读取本机 TUN 状态（HTTP %d）", response.StatusCode)
-	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 8192))
 	if response.StatusCode != http.StatusOK {
-		if result.Error == "" {
-			return result, fmt.Errorf("本机管理器返回 HTTP %d", response.StatusCode)
+		var result struct {
+			Error string `json:"error"`
 		}
-		return result, fmt.Errorf("%s", result.Error)
+		if decoder.Decode(&result) == nil && result.Error != "" {
+			return fmt.Errorf("%s", result.Error)
+		}
+		return fmt.Errorf("本机管理器返回 HTTP %d", response.StatusCode)
 	}
-	return result, nil
+	if err := decoder.Decode(result); err != nil {
+		return fmt.Errorf("无法读取本机管理器的状态: %w", err)
+	}
+	return nil
 }
 
 func notifyDesktopTunChanged(ctx context.Context, window *mygo.Window, enabled bool) {

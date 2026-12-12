@@ -191,6 +191,19 @@ export const jailApi = {
 };
 
 // 内核管理 API
+export interface DesktopSystemProxyStatus {
+  available: boolean;
+  enabled: boolean;
+  address?: string;
+  restore_pending?: boolean;
+  reason?: string;
+}
+
+export const desktopSystemProxyApi = {
+  status: async (signal?: AbortSignal) => (await api.get<DesktopSystemProxyStatus>('/desktop/system-proxy', { signal })).data,
+  setEnabled: async (enabled: boolean) => (await api.put<DesktopSystemProxyStatus>('/desktop/system-proxy', { enabled })).data,
+};
+
 export const kernelApi = {
   authorizeDesktopTun: () => api.post('/desktop/tun/authorize', {}, { timeout: 155000 }),
   getDesktopJail: () => api.get('/desktop/jail'),

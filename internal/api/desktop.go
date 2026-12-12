@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -149,5 +150,7 @@ func (s *Server) StopDesktopCore() error {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
 	s.desktopStopping = true
-	return s.processManager.Stop()
+	ctx, cancel := desktopProxyWriteContext()
+	defer cancel()
+	return errors.Join(s.desktopProxy.restore(ctx), s.processManager.Stop())
 }

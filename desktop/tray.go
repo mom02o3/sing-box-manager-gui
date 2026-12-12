@@ -75,7 +75,22 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 		mygo.Separator(),
 	}
 	var controls []*mygo.MenuItem
+	var tun, systemProxy *mygo.MenuItem
+	var tunKnown bool
+	var proxyStatus desktopSystemProxyResult
+	var revision atomic.Uint64
 	var busy bool // Accessed only on the main thread.
+	setBusy := func(value bool) {
+		busy = value
+		if value {
+			revision.Add(1)
+		}
+		for _, item := range controls {
+			item.SetEnabled(!value)
+		}
+		tun.SetEnabled(!value && tunKnown)
+		systemProxy.SetEnabled(!value && (proxyStatus.RestorePending || proxyStatus.Enabled || proxyStatus.Available && proxyStatus.Address != ""))
+	}
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -89,17 +104,11 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 			if busy {
 				return
 			}
-			busy = true
-			for _, item := range controls {
-				item.SetEnabled(false)
-			}
+			setBusy(true)
 			go func() {
 				err := requestCoreAction(ctx, client, panel, token, action.id)
 				mygo.RunOnMain(func() {
-					busy = false
-					for _, item := range controls {
-						item.SetEnabled(true)
-					}
+					setBusy(false)
 					if err != nil && ctx.Err() == nil && !window.IsDestroyed() {
 						showPanel(window)
 						go mygo.Dialog.Message(mygo.MessageOptions{
@@ -111,8 +120,7 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 			}()
 		}})
 	}
-	var tunRevision atomic.Uint64
-	tun := &mygo.MenuItem{
+	tun = &mygo.MenuItem{
 		ID: "tun", Label: "TUN 模式", Type: mygo.MenuItemCheckbox, Disabled: true,
 		Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 			enabled := item.IsChecked()
@@ -120,21 +128,14 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 				item.SetChecked(!enabled)
 				return
 			}
-			tunRevision.Add(1)
-			busy = true
-			for _, control := range controls {
-				control.SetEnabled(false)
-			}
+			setBusy(true)
 			go func() {
 				result, err := requestDesktopTun(ctx, panel, token, &enabled)
 				if err == nil {
 					notifyDesktopTunChanged(ctx, window, result.Enabled)
 				}
 				mygo.RunOnMain(func() {
-					busy = false
-					for _, control := range controls {
-						control.SetEnabled(true)
-					}
+					setBusy(false)
 					if err == nil {
 						item.SetChecked(result.Enabled)
 						return
@@ -148,7 +149,47 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 			}()
 		},
 	}
-	controls = append([]*mygo.MenuItem{tun}, controls...)
+	applyProxyStatus := func(status desktopSystemProxyResult) {
+		proxyStatus = status
+		checked := status.Enabled || status.RestorePending
+		if systemProxy.IsChecked() != checked {
+			systemProxy.SetChecked(checked)
+		}
+		enabled := status.RestorePending || status.Enabled || status.Available && status.Address != ""
+		if systemProxy.IsEnabled() != enabled {
+			systemProxy.SetEnabled(enabled)
+		}
+	}
+	systemProxy = &mygo.MenuItem{
+		ID: "system-proxy", Label: "系统代理", Type: mygo.MenuItemCheckbox, Disabled: true,
+		Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+			enabled := item.IsChecked()
+			if busy {
+				item.SetChecked(!enabled)
+				return
+			}
+			setBusy(true)
+			go func() {
+				status, err := requestDesktopSystemProxy(ctx, client, panel, token, &enabled)
+				mygo.RunOnMain(func() {
+					setBusy(false)
+					if err == nil {
+						applyProxyStatus(status)
+						return
+					}
+					item.SetChecked(!enabled)
+					if ctx.Err() == nil && !window.IsDestroyed() {
+						showPanel(window)
+						go mygo.Dialog.Message(mygo.MessageOptions{
+							Parent: window, Title: appName, Type: mygo.MessageWarning,
+							Message: "切换系统代理失败", Detail: err.Error(),
+						})
+					}
+				})
+			}()
+		},
+	}
+	items = append(items, systemProxy, tun)
 	items = append(items, controls...)
 	items = append(items, mygo.Separator(), &mygo.MenuItem{ID: "quit", Label: "退出应用", Role: mygo.RoleQuit})
 	menu := mygo.NewMenu(items)
@@ -156,22 +197,28 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			revision := tunRevision.Load()
+			pollRevision := revision.Load()
 			statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			result, err := requestDesktopTun(statusCtx, panel, token, nil)
+			tunStatus, tunErr := requestDesktopTun(statusCtx, panel, token, nil)
+			proxy, proxyErr := requestDesktopSystemProxy(statusCtx, client, panel, token, nil)
 			cancel()
-			if err == nil {
-				mygo.RunOnMain(func() {
-					if !busy && revision == tunRevision.Load() {
-						if tun.IsChecked() != result.Enabled {
-							tun.SetChecked(result.Enabled)
-						}
-						if !tun.IsEnabled() {
-							tun.SetEnabled(true)
-						}
+			mygo.RunOnMain(func() {
+				if ctx.Err() != nil || busy || pollRevision != revision.Load() {
+					return
+				}
+				if tunErr == nil {
+					tunKnown = true
+					if tun.IsChecked() != tunStatus.Enabled {
+						tun.SetChecked(tunStatus.Enabled)
 					}
-				})
-			}
+					if !tun.IsEnabled() {
+						tun.SetEnabled(true)
+					}
+				}
+				if proxyErr == nil {
+					applyProxyStatus(proxy)
+				}
+			})
 			select {
 			case <-ctx.Done():
 				return

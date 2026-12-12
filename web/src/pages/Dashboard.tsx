@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import RuntimeOverview from '../components/RuntimeOverview';
 import ProxyEnvironment from '../components/ProxyEnvironment';
+import DesktopSystemProxy from '../components/DesktopSystemProxy';
 import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip } from '@nextui-org/react';
 import { Play, Square, RefreshCw, HardDrive, Wifi, Info, Activity, Terminal, ArrowUpRight, Zap, Cpu } from 'lucide-react';
 import { useStore } from '../store';
@@ -241,6 +242,7 @@ export default function Dashboard() {
               </p>
             </div>
           </div>
+          {desktop && <DesktopSystemProxy />}
           {settings && <ProxyEnvironment port={settings.mixed_port} allowLAN={settings.allow_lan} />}
         </div>
       </div>
