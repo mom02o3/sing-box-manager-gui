@@ -4,3 +4,4 @@
 mygo_windows_*.syso
 /resources/*/sbm
 /resources/*/sbm.exe
+/resources/*/jail-run

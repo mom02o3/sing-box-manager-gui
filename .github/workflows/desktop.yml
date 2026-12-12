@@ -28,6 +28,8 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install frontend dependencies
         run: pnpm --dir web install --frozen-lockfile
+      - name: Install the C toolchain for jail-run
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build desktop apps with bundled sbm
         working-directory: desktop
         run: |
