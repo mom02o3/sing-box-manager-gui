@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xiaobei/singbox-manager/internal/configpatch"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
@@ -49,6 +50,12 @@ type backupDNS struct {
 type backupSubscriptions struct {
 	Subscriptions []storage.Subscription          `json:"subscriptions"`
 	Exclusions    []storage.SubscriptionExclusion `json:"exclusions"`
+}
+
+// backupConfigPatch 按原样转移补丁草案与已发布版本，导入后仍需在审阅页应用。
+type backupConfigPatch struct {
+	Draft     string `json:"draft"`
+	Published string `json:"published"`
 }
 
 var backupSections = []backupSection{
@@ -117,6 +124,21 @@ var backupSections = []backupSection{
 		s := d.Settings
 		s.LogLevel, s.FinalOutbound, s.RuleSetBaseURL = v.LogLevel, v.FinalOutbound, v.RuleSetBaseURL
 		s.SubscriptionInterval, s.GithubProxy = v.SubscriptionInterval, v.GithubProxy
+		return nil
+	}),
+	backupData("config_patch", "高级配置补丁", func(d *storage.AppData) (backupConfigPatch, int) {
+		patch := d.PatchState()
+		return backupConfigPatch{patch.Draft, patch.Published}, 2
+	}, func(d *storage.AppData, v backupConfigPatch) error {
+		for _, text := range []string{v.Draft, v.Published} {
+			if _, err := configpatch.Parse(text); err != nil {
+				return err
+			}
+		}
+		d.ConfigPatch = nil
+		if v != (backupConfigPatch{}) {
+			d.ConfigPatch = &storage.ConfigPatch{Draft: v.Draft, Published: v.Published}
+		}
 		return nil
 	}),
 }

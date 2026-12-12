@@ -34,6 +34,7 @@ export default function Configuration() {
   const [gatewayEnabled, setGatewayEnabled] = useState(false);
   const settings = useStore((state) => state.settings);
   const refreshStatus = useStore((state) => state.fetchServiceStatus);
+  const backupPending = useStore((state) => state.backupPendingApply);
   const patchDraft = patch?.draft || '[]';
   const patchText = patchInput?.text ?? patchDraft;
   const patchDirty = patchText !== patchDraft;
@@ -64,7 +65,7 @@ export default function Configuration() {
     if (failed?.status === 'rejected') setError(errorMessage(failed.reason, '配置预览失败'));
     setBusy('');
   }, [desktop]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void useStore.getState().fetchSettings(); void refresh(); }, [refresh]);
 
   const editPatch = (value: string | null) => {
     if (!patch) return;
@@ -97,7 +98,9 @@ export default function Configuration() {
     try {
       const { data } = await configApi.check();
       if (data.data.hash !== diff?.candidate_info?.hash || data.data.patch_revision !== diff?.patch_revision || data.data.patch_revision !== patch?.revision) {
-        setError('候选配置已变化，请重新拉取对比后再校验');
+        // 页面停留期间配置或补丁变了：自动重新拉取，避免用户卡在“请重新拉取对比”。
+        await refresh();
+        setError('候选配置已变化，已重新拉取对比，请再次校验');
         return false;
       }
       setCheckResult(data.message);
@@ -118,8 +121,12 @@ export default function Configuration() {
 
   const apply = async () => {
     setBusy('apply'); setError('');
-    try { await configApi.apply(checkedRevision); toast.success('配置已校验并应用；运行中的实例已通过健康检查'); await refreshStatus(); await refresh(); }
-    catch (cause) { setCheckedRevision(''); setCheckResult(''); setError(errorMessage(cause, '应用失败，请查看恢复结果')); }
+    try { await configApi.apply(checkedRevision); toast.success('配置已校验并应用；运行中的实例已通过健康检查'); await useStore.getState().fetchSettings(); await refreshStatus(); await refresh(); }
+    catch (cause) {
+      setCheckedRevision(''); setCheckResult('');
+      if (isAxiosError(cause) && cause.response?.status === 409) await refresh();
+      setError(errorMessage(cause, '应用失败，请查看恢复结果'));
+    }
     finally { setBusy(''); setConfirm(false); }
   };
 
@@ -194,6 +201,12 @@ export default function Configuration() {
         </div>
       ) : null}
 
+      {backupPending && diff?.changed && (
+        <div className="rounded-[3px] border border-amber-500/40 bg-amber-500/10 p-3 font-mono text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+          导入的备份仍是草案，尚未生效，期间自动应用已暂停。请按顺序操作：① 校验候选配置语法 ② 立即原子应用配置 ③ 在弹窗中确认。
+        </div>
+      )}
+
       {/* 控制操作栏 */}
       <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
         <Button
@@ -208,7 +221,7 @@ export default function Configuration() {
         {!patchPending && (
           <Button
             size="sm"
-            className="rounded-[3px] font-mono text-xs border border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+            className="rounded-[3px] font-mono text-xs border border-cyan-600/40 bg-cyan-500/10 text-cyan-800 hover:bg-cyan-500/20 dark:border-cyan-500/30 dark:text-cyan-300"
             isDisabled={!!busy || !patchPreview || patchDirty}
             isLoading={busy === 'check'}
             onPress={check}
@@ -231,6 +244,12 @@ export default function Configuration() {
           </Link>
         )}
       </div>
+
+      {!patchPending && !patchDirty && canApplyHere && diff?.changed && (
+        <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
+          {checkedRevision ? '校验已通过，可以应用候选配置。' : '应用前需先校验候选配置语法；校验通过后「立即原子应用配置」才可点击。'}
+        </p>
+      )}
 
       {diff && (
         <div className="space-y-3 font-mono text-xs">

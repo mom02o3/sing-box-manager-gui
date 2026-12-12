@@ -198,3 +198,64 @@ func TestSettingsBackupTransfersDependenciesTogether(t *testing.T) {
 		t.Fatal("export after restoring dependencies differed from the original backup")
 	}
 }
+
+func TestSettingsBackupTransfersConfigPatch(t *testing.T) {
+	source := testServer(t)
+	sourceCookie := setup(t, source)
+	patch := storage.ConfigPatch{
+		Draft:     `[{"op":"add","select":"$.outbounds[?@.tag == \"DIRECT\"]","path":"/connect_timeout","value":"5s"}]`,
+		Published: `[{"op":"add","path":"/route/rules/-","value":{"domain_suffix":["patch.example"],"action":"route","outbound":"DIRECT"}}]`,
+	}
+	if err := source.store.UpdateConfigPatch(patch); err != nil {
+		t.Fatal(err)
+	}
+	raw := backupTestExport(t, source, "config_patch", sourceCookie)
+	if doc, err := parseSettingsBackup(raw); err != nil || len(doc.Sections) != 1 || !strings.Contains(string(doc.Sections["config_patch"]), `"published"`) {
+		t.Fatal("export did not include the config patch", err)
+	}
+
+	base := "/api" + backupAPI
+	target := testServer(t)
+	targetCookie := setup(t, target)
+	preview := backupTestPreview(t, target, "/preview?sections=config_patch", raw, targetCookie)
+	if preview.Blocker != "" || len(preview.Changes) != 1 || !preview.Changes[0].Changed ||
+		!reflect.DeepEqual(preview.Changes[0].Fields, []string{"draft", "published"}) || target.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	w := request(target, "POST", base+"/import?sections=config_patch&revision="+preview.Revision, raw, targetCookie, "")
+	if w.Code != 200 || target.store.GetConfigPatch() != patch || !target.store.BackupPendingApply() {
+		t.Fatal(w.Code, w.Body.String(), target.store.GetConfigPatch())
+	}
+	if got := backupTestExport(t, target, "config_patch", targetCookie); string(got) != string(raw) {
+		t.Fatal("export after importing the config patch differed from the original backup")
+	}
+	// 恢复点带回导入前的空补丁。
+	preview = backupTestPreview(t, target, "/recovery", nil, targetCookie)
+	w = request(target, "POST", base+"/recovery?revision="+preview.Revision, nil, targetCookie, "")
+	if w.Code != 200 || target.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatal(w.Code, w.Body.String(), target.store.GetConfigPatch())
+	}
+	// 非法补丁文本在预览阶段就被拒绝。
+	invalid := json.RawMessage(`{"format":"sbm-settings-backup","version":1,"sections":{"config_patch":{"draft":"{}","published":""}}}`)
+	if w := request(target, "POST", base+"/preview?sections=config_patch", invalid, targetCookie, ""); w.Code != 400 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// 在本机候选配置上无法生效的补丁会给出阻断原因，且不会写入。
+	unmatched := json.RawMessage(`{"format":"sbm-settings-backup","version":1,"sections":{"config_patch":{"draft":"","published":"[{\"op\":\"add\",\"select\":\"$.outbounds[?@.tag == \\\"missing-tag\\\"]\",\"path\":\"/connect_timeout\",\"value\":\"5s\"}]"}}}`)
+	preview = backupTestPreview(t, target, "/preview?sections=config_patch", unmatched, targetCookie)
+	if !strings.Contains(preview.Blocker, "已发布补丁无法应用到本机配置") {
+		t.Fatalf("unmatched selector was not reported: %+v", preview)
+	}
+	if w := request(target, "POST", base+"/import?sections=config_patch&revision="+preview.Revision, unmatched, targetCookie, ""); w.Code != 400 || target.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatal(w.Code, w.Body.String(), target.store.GetConfigPatch())
+	}
+	// 未启用 jail 时，写入 jail 命名空间的补丁导入后内核无法启动，预览阶段就要拦截。
+	jailed := json.RawMessage(`{"format":"sbm-settings-backup","version":1,"sections":{"config_patch":{"draft":"","published":"[{\"op\":\"add\",\"path\":\"/network_namespaces\",\"value\":[{\"type\":\"unshare\",\"tag\":\"jail\",\"pid_file\":\"/run/user/1000/sbm-jail.pid\"}]}]"}}}`)
+	preview = backupTestPreview(t, target, "/preview?sections=config_patch", jailed, targetCookie)
+	if !strings.Contains(preview.Blocker, "未启用 jail") {
+		t.Fatalf("jail patch was not reported: %+v", preview)
+	}
+	if w := request(target, "POST", base+"/import?sections=config_patch&revision="+preview.Revision, jailed, targetCookie, ""); w.Code != 400 || target.store.GetConfigPatch() != (storage.ConfigPatch{}) {
+		t.Fatal(w.Code, w.Body.String(), target.store.GetConfigPatch())
+	}
+}

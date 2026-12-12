@@ -188,3 +188,32 @@ func jailPatchConflict(text string) error {
 	}
 	return nil
 }
+
+// jailEntriesInConfig 报告配置是否引用了 jail 命名空间或 jail-tun 入站。
+// 未启用 jail 时内核拒绝启动这类配置，导入补丁前需要先拦截。
+func jailEntriesInConfig(raw string) bool {
+	var config struct {
+		NetworkNamespaces []struct {
+			Tag string `json:"tag"`
+		} `json:"network_namespaces"`
+		Inbounds []struct {
+			Type  string `json:"type"`
+			Tag   string `json:"tag"`
+			Netns string `json:"netns"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal([]byte(raw), &config) != nil {
+		return false
+	}
+	for _, namespace := range config.NetworkNamespaces {
+		if namespace.Tag == builder.JailNetnsTag {
+			return true
+		}
+	}
+	for _, inbound := range config.Inbounds {
+		if inbound.Type == "tun" && (inbound.Netns == builder.JailNetnsTag || inbound.Tag == builder.JailTunTag) {
+			return true
+		}
+	}
+	return false
+}

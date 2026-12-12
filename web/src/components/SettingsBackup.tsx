@@ -20,6 +20,7 @@ const settingLabels: Record<string, string> = {
   log_level: '日志级别', final_outbound: '默认出站', ruleset_base_url: '规则集来源',
   subscription_interval: '订阅更新间隔', github_proxy: 'GitHub 代理',
   proxy_dns: '代理 DNS', direct_dns: '直连 DNS', hosts: 'Hosts', split_dns: 'Split DNS',
+  draft: '补丁草案', published: '已发布补丁',
 };
 
 function backupError(error: unknown) {
@@ -187,8 +188,8 @@ export default function SettingsBackup({ pending, unsaved, applyPath, onSaved }:
             {action !== 'restore' && <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
               端口、内核路径、TUN、网关拓扑、设备策略、管理凭据和浏览器偏好使用本机设置。
             </p>}
-            {action === 'export' && (parts.includes('subscriptions') || parts.includes('manual_nodes')) &&
-              <p className="text-xs text-amber-700 dark:text-amber-300">备份会携带所选订阅的链接和所选节点的凭据，请妥善保管。</p>}
+            {action === 'export' && (parts.includes('subscriptions') || parts.includes('manual_nodes') || parts.includes('config_patch')) &&
+              <p className="text-xs text-amber-700 dark:text-amber-300">备份会携带所选订阅的链接、所选节点的凭据和补丁里的自定义内容，请妥善保管。</p>}
             {preview && <div className="space-y-2 rounded border border-zinc-200 p-3 dark:border-white/10" aria-live="polite">
               <h3 className="font-medium">变更预览</h3>
               <ul className="space-y-1 text-xs">

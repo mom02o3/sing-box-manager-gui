@@ -163,7 +163,7 @@ func prepareSettingsBackup(base *storage.AppData, raw []byte, sections []backupS
 			recovery.Sections[section.key] = previous
 		}
 		change := backupChange{Section: section.key, Before: before, After: after, Changed: changed}
-		if changed && (section.key == "general" || section.key == "dns") {
+		if changed && (section.key == "general" || section.key == "dns" || section.key == "config_patch") {
 			var oldFields, newFields map[string]json.RawMessage
 			_ = json.Unmarshal(previous, &oldFields)
 			_ = json.Unmarshal(updated, &newFields)
@@ -215,14 +215,47 @@ func (s *Server) checkSettingsBackup(base, next *storage.AppData, checkKernel bo
 			removed = append(removed, node)
 		}
 	}
-	config, err := buildPublishedConfig(s.dataBuilder(data, true).WithRemovedNodes(removed), data)
+	// 导入的补丁必须能在本机候选配置上生效，否则审阅页无法校验和应用。
+	patch := data.PatchState()
+	patchImported := patch != base.PatchState()
+	if patchImported && s.jailActive() {
+		if err := jailPatchConflict(patch.Published); err != nil {
+			return fmt.Errorf("补丁与本机 jail 设置冲突：%w", err)
+		}
+		if err := jailPatchConflict(patch.Draft); err != nil {
+			return fmt.Errorf("补丁与本机 jail 设置冲突：%w", err)
+		}
+	}
+	candidates := make([]string, 0, 2)
+	published, err := buildPublishedConfig(s.dataBuilder(data, true).WithRemovedNodes(removed), data)
 	if err != nil {
+		if patchImported {
+			return fmt.Errorf("已发布补丁无法应用到本机配置：%w", err)
+		}
 		return err
+	}
+	candidates = append(candidates, published)
+	if patchImported && patch.Draft != patch.Published {
+		draft, err := renderConfig(s.dataBuilder(data, true).WithRemovedNodes(removed), data.Settings, patch.Draft)
+		if err != nil {
+			return fmt.Errorf("补丁草案无法应用到本机配置：%w", err)
+		}
+		candidates = append(candidates, draft.raw)
+	}
+	// 未启用 jail 时内核拒绝启动引用 jail 的配置，导入前就应当说明。
+	if patchImported && !s.jailActive() {
+		for _, candidate := range candidates {
+			if jailEntriesInConfig(candidate) {
+				return fmt.Errorf("补丁写入了 jail 命名空间或 jail-tun 入站，但本机未启用 jail，导入后无法应用；请取消勾选「高级配置补丁」，或在补丁中移除这些条目并先在设置里启用 jail")
+			}
+		}
 	}
 	if checkKernel {
 		if _, err := s.processManager.Version(); err == nil {
-			if err := s.processManager.CheckConfig([]byte(config)); err != nil {
-				return fmt.Errorf("sing-box 校验失败：%w", err)
+			for _, candidate := range candidates {
+				if err := s.processManager.CheckConfig([]byte(candidate)); err != nil {
+					return fmt.Errorf("sing-box 校验失败：%w", err)
+				}
 			}
 		}
 	}

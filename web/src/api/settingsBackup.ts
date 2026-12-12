@@ -9,6 +9,7 @@ export const backupParts = [
   { id: 'filters', label: '筛选组' },
   { id: 'dns', label: 'DNS 与 Hosts' },
   { id: 'general', label: '通用设置' },
+  { id: 'config_patch', label: '高级配置补丁' },
 ] as const;
 
 export type BackupPart = typeof backupParts[number]['id'];
