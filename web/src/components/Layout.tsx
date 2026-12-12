@@ -106,11 +106,15 @@ export default function Layout({ children }: LayoutProps) {
               </div>
             </Link>
 
-            {/* 极客状态指示器 */}
+            {/* 版本号与运行状态指示器 */}
             <Link
-              to="/"
-              title={isRunning ? '服务运行中 (点击查看)' : '服务未启动 (点击启动)'}
-              className="flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-black/40 hover:border-[#ff5722]/50 transition-colors"
+              to={desktop ? '/settings#section-kernel' : '/settings#section-update'}
+              title={[
+                isRunning ? '服务运行中' : '服务未启动',
+                serviceStatus?.sbm_version ? `管理器 v${serviceStatus.sbm_version}` : '',
+                !desktop && update?.available ? `发现新版本 v${update.latest?.version}` : '',
+              ].filter(Boolean).join(' · ')}
+              className="relative flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-black/40 hover:border-[#ff5722]/50 transition-colors"
             >
               <span className="relative flex size-2">
                 {isRunning ? (
@@ -122,9 +126,10 @@ export default function Layout({ children }: LayoutProps) {
                   <span className="relative inline-flex rounded-full size-2 bg-rose-500"></span>
                 )}
               </span>
-              <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400 font-semibold">
-                {isRunning ? 'UP' : 'OFF'}
+              <span className="font-mono text-[9px] tracking-wider text-zinc-600 dark:text-zinc-400 font-semibold">
+                {serviceStatus?.sbm_version ? `v${serviceStatus.sbm_version}` : isRunning ? 'UP' : 'OFF'}
               </span>
+              {!desktop && update?.available && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#ff5722]" />}
             </Link>
           </div>
         </div>
@@ -175,37 +180,27 @@ export default function Layout({ children }: LayoutProps) {
           })}
         </nav>
 
-        {/* 底部极客控制台与系统元数据 */}
-        <div className="p-3 border-t border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/80 dark:bg-black/40 space-y-2">
-          {/* 退出与版本 */}
-          <div className="pt-1 flex items-center justify-between px-1">
-            {!desktop && <button
-              onClick={async () => {
-                try {
-                  await authApi.logout();
-                  window.dispatchEvent(new Event('sbm:unauthorized'));
-                } catch (error) {
-                  toast.error(errorMessage(error, '退出失败'));
-                }
-              }}
-              className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer py-1"
-            >
-              <LogOut className="size-3" />
-              <span>LOGOUT</span>
-            </button>}
-            {serviceStatus?.sbm_version && (
-              <Link
-                to={desktop ? '/settings#section-kernel' : '/settings#section-update'}
-                onClick={() => setNavigationOpen(false)}
-                title={desktop ? '桌面管理器版本' : update?.available ? `发现新版本 v${update.latest?.version}` : '版本更新'}
-                className="relative font-mono text-[10px] text-zinc-500 dark:text-zinc-500 bg-zinc-200/60 dark:bg-white/[0.03] px-1.5 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.05] hover:border-[#ff5722]/50"
+        {/* 底部退出入口（仅 Web 模式） */}
+        {!desktop && (
+          <div className="p-3 border-t border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/80 dark:bg-black/40">
+            <div className="pt-1 flex items-center justify-between px-1">
+              <button
+                onClick={async () => {
+                  try {
+                    await authApi.logout();
+                    window.dispatchEvent(new Event('sbm:unauthorized'));
+                  } catch (error) {
+                    toast.error(errorMessage(error, '退出失败'));
+                  }
+                }}
+                className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer py-1"
               >
-                v{serviceStatus.sbm_version}
-                {!desktop && update?.available && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#ff5722]" />}
-              </Link>
-            )}
+                <LogOut className="size-3" />
+                <span>LOGOUT</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </aside>
 
       {/* 主界面区域 */}
