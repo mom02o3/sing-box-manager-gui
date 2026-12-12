@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@nextui-org/react';
 import { isAxiosError } from 'axios';
 import { Link } from 'react-router-dom';
-import { configApi, errorMessage, gatewayApi } from '../api';
+import { configApi, errorMessage, gatewayApi, kernelApi } from '../api';
 import { useStore } from '../store';
 import { useDesktopMode } from '../store/desktopMode';
 import ConfirmModal from '../components/ConfirmModal';
@@ -46,8 +46,9 @@ export default function Configuration() {
 
   const refresh = useCallback(async () => {
     setBusy('preview'); setError(''); setPatchError(''); setCheckedRevision(''); setCheckResult('');
-    const [preview, deployment, history, patchState] = await Promise.allSettled([
-      configApi.diff(), desktop ? Promise.resolve(null) : gatewayApi.status(), configApi.versions(), configApi.getPatch(),
+    // 桌面应用没有 /gateway/status，平台信息改从 /kernel/info 取（同样来自 runtime.GOOS）。
+    const [preview, platformInfo, history, patchState] = await Promise.allSettled([
+      configApi.diff(), desktop ? kernelApi.getInfo() : gatewayApi.status(), configApi.versions(), configApi.getPatch(),
     ]);
     const candidate: ConfigDiff | null = preview.status === 'fulfilled' ? preview.value.data.data : null;
     const savedPatch: ConfigPatchState | null = patchState.status === 'fulfilled' ? patchState.value.data.data : null;
@@ -55,13 +56,14 @@ export default function Configuration() {
     setDiff(previewStale ? null : candidate);
     if (previewStale) setPatchError('补丁草案在预览期间已变化，请重新拉取对比');
     if (preview.status === 'rejected') setPatchError(errorMessage(preview.reason, '候选配置预览失败'));
-    if (deployment.status === 'fulfilled' && deployment.value) {
-      setPlatform(deployment.value.data.data.platform);
-      setGatewayEnabled(deployment.value.data.data.enabled);
+    if (platformInfo.status === 'fulfilled') {
+      const info = platformInfo.value.data.data;
+      setPlatform((desktop ? info.os : info.platform) || '未知');
+      if (!desktop) setGatewayEnabled(info.enabled === true);
     }
     if (history.status === 'fulfilled') setVersions(history.value.data.data);
     if (savedPatch) setPatch(savedPatch);
-    const failed = [patchState, deployment, history].find((result) => result.status === 'rejected');
+    const failed = [patchState, platformInfo, history].find((result) => result.status === 'rejected');
     if (failed?.status === 'rejected') setError(errorMessage(failed.reason, '配置预览失败'));
     setBusy('');
   }, [desktop]);
