@@ -46,6 +46,7 @@ import PanelPreferences from '../components/PanelPreferences';
 import PasswordSettings from '../components/PasswordSettings';
 import UpdatePanel from '../components/UpdatePanel';
 import SettingsBackup from '../components/SettingsBackup';
+import { copyText } from '../utils/clipboard';
 import { Link } from 'react-router-dom';
 import { changedSettingKeys } from '../utils/settingsDirty';
 
@@ -361,41 +362,12 @@ export default function Settings() {
     }
   };
 
-  const handleCopySecret = () => {
+  const handleCopySecret = async () => {
     if (!formData?.clash_api_secret) return;
-    const text = formData.clash_api_secret;
-
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard
-        .writeText(text)
-        .then(() => toast.success('API 密钥已复制到剪贴板'))
-        .catch(() => fallbackCopy(text));
+    if (await copyText(formData.clash_api_secret)) {
+      toast.success('API 密钥已复制到剪贴板');
     } else {
-      fallbackCopy(text);
-    }
-  };
-
-  const fallbackCopy = (text: string) => {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    textarea.style.top = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-
-    try {
-      const success = document.execCommand('copy');
-      if (success) {
-        toast.success('API 密钥已复制到剪贴板');
-      } else {
-        toast.error('复制失败');
-      }
-    } catch {
       toast.error('复制失败');
-    } finally {
-      document.body.removeChild(textarea);
     }
   };
 
