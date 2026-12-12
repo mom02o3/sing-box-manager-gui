@@ -302,6 +302,7 @@ func (s *Server) setupRoutes() {
 
 		// 设置
 		api.GET("/settings", s.getSettings)
+		api.GET("/settings/final-outbound", s.getFinalOutbound)
 		api.PUT("/settings", s.updateSettings)
 		s.setupSettingsBackupRoutes(api)
 
@@ -843,6 +844,10 @@ func (s *Server) updateSettings(c *gin.Context) {
 	}
 	if err := storage.ValidateSettings(&settings); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if err := s.validateFinalOutboundChange(previous, &settings); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	// 界面按能力置灰只是提示：备份恢复或直接修改数据文件都会走到这里。

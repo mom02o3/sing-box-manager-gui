@@ -97,9 +97,16 @@ export const ruleSetApi = {
     api.get('/ruleset/validate', { params: { type, name } }),
 };
 
+export interface FinalOutboundInfo {
+  options?: string[];
+  managed_by?: 'proxy_plan' | 'imported_policy';
+  target?: string;
+}
+
 // 设置 API
 export const settingsApi = {
   get: () => api.get('/settings'),
+  finalOutbound: (signal: AbortSignal) => api.get<{ data: FinalOutboundInfo }>('/settings/final-outbound', { signal }),
   update: (data: unknown) => api.put('/settings', data),
   updateCoreAutoStart: (enabled: boolean) => api.put<{ data: { enabled: boolean } }>('/settings/auto-start', { enabled }),
   getSystemHosts: () => api.get('/system-hosts'),

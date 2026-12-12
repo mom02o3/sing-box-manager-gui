@@ -758,6 +758,16 @@ func (b *ConfigBuilder) buildOutbounds() []Outbound {
 	return outbounds
 }
 
+// FinalOutboundOptions returns the members of the generated fallback selector.
+func (b *ConfigBuilder) FinalOutboundOptions() []string {
+	for _, outbound := range slices.Backward(b.buildOutbounds()) {
+		if outbound["tag"] == "Final" && outbound["type"] == "selector" {
+			return stringsFrom(outbound["outbounds"])
+		}
+	}
+	return nil
+}
+
 // nodeToOutbound 将节点转换为出站配置
 func (b *ConfigBuilder) nodeToOutbound(node storage.Node) Outbound {
 	outbound := Outbound{

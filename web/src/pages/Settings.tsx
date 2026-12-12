@@ -15,6 +15,7 @@ import {
   useDisclosure,
 } from '@nextui-org/react';
 import { AppSelect, SelectItem } from '../components/AppSelect';
+import FinalOutboundSelect from '../components/FinalOutboundSelect';
 import {
   Save,
   Download,
@@ -1148,16 +1149,9 @@ export default function Settings() {
                 }}
               />
             </div>
-            <Input
-              label="未命中分流默认出站 (FINAL_OUTBOUND)"
-              placeholder="Proxy"
+            <FinalOutboundSelect
               value={formData.final_outbound}
-              onChange={(e) => setFormData({ ...formData, final_outbound: e.target.value })}
-              classNames={{
-                label: 'font-mono text-xs text-zinc-400',
-                input: 'font-mono text-xs text-zinc-200',
-                inputWrapper: 'bg-[#060608] border border-white/[0.08] rounded-[2px]',
-              }}
+              onChange={(value) => setFormData((current) => current && { ...current, final_outbound: value })}
             />
             <label className="block space-y-2 text-xs text-zinc-600 dark:text-zinc-400">
               <span>内核日志输出级别</span>
