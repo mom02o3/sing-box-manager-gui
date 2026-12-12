@@ -289,7 +289,7 @@ export default function Logs() {
               <button
                 type="button"
                 onClick={scrollToBottomAndFollow}
-                className="absolute bottom-4 right-4 flex items-center gap-1.5 rounded-full border border-white/20 bg-[#12141d]/90 px-3 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur transition-all hover:border-[#ff5722] hover:bg-[#ff5722] hover:text-white"
+                className="absolute bottom-4 right-4 flex items-center gap-1.5 rounded-full border border-divider bg-content1 px-3 py-1.5 text-xs text-foreground shadow-xl transition-colors hover:border-e2b-orange hover:bg-e2b-orange hover:text-slate-950"
                 title="回到底部并恢复跟随"
               >
                 <ArrowDown className="size-3.5" />
