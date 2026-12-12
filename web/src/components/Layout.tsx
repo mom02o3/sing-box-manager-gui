@@ -147,9 +147,6 @@ export default function Layout({ children }: LayoutProps) {
 
         {/* 导航菜单 */}
         <nav className="p-3 space-y-1 overflow-y-auto flex-1 font-mono text-xs">
-          <div className="px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-400 dark:text-zinc-600 font-mono">
-            // navigation
-          </div>
           {menuItems.filter(({ path }) => !desktop || (path !== '/gateway' && path !== '/agent')).map((item) => {
             const isActive =
               location.pathname === item.path ||
