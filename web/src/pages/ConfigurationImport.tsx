@@ -83,9 +83,6 @@ export default function ConfigurationImport() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/[0.08]">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-interface-orange/80 bg-interface-orange/10 px-2 py-0.5 rounded-[2px] border border-interface-orange/20">
-              07 // CONFIG_MIGRATION
-            </span>
             <Link
               to="/configuration"
               className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 hover:text-white transition-colors"
@@ -251,7 +248,7 @@ export default function ConfigurationImport() {
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-interface-orange" />
               <h2 className="font-mono text-sm font-semibold text-white tracking-wide uppercase">
-                PREVIEW_DIAGNOSTICS // 导入分析结果
+                导入分析结果
               </h2>
             </div>
             <span className="font-mono text-[10px] text-zinc-500">
@@ -262,9 +259,9 @@ export default function ConfigurationImport() {
           {/* 指标三列网格 */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
-              { label: 'OUTBOUNDS // 出站节点', count: preview.summary.outbounds, desc: '提取的节点与分流组' },
-              { label: 'ROUTE_RULES // 路由规则', count: preview.summary.rules, desc: '域名/IP/协议分流条目' },
-              { label: 'RULE_SETS // 规则集源', count: preview.summary.rule_sets, desc: '引用的远程或内联规则集' },
+              { label: '出站节点', count: preview.summary.outbounds, desc: '提取的节点与分流组' },
+              { label: '路由规则', count: preview.summary.rules, desc: '域名/IP/协议分流条目' },
+              { label: '规则集源', count: preview.summary.rule_sets, desc: '引用的远程或内联规则集' },
             ].map((item) => (
               <div
                 key={item.label}
@@ -401,7 +398,6 @@ export default function ConfigurationImport() {
           className="w-full flex items-center justify-between px-4 py-3 bg-[#0d0e12] hover:bg-[#111218] transition-colors text-left"
         >
           <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] text-zinc-500 uppercase tracking-widest">DOCS // RUNBOOK</span>
             <span className="font-mono text-xs font-medium text-zinc-200">
               替换已有代理实例时的并行验证与无缝切换方案
             </span>
@@ -436,7 +432,7 @@ export default function ConfigurationImport() {
               ].map((item) => (
                 <div key={item.step} className="p-3 bg-[#0d0e12] border border-white/[0.06] rounded-[3px]">
                   <div className="text-interface-orange font-bold text-[11px] mb-1">
-                    STEP {item.step} // {item.title}
+                    {item.step}. {item.title}
                   </div>
                   <div className="text-zinc-400 text-[11px] leading-relaxed">
                     {item.desc}

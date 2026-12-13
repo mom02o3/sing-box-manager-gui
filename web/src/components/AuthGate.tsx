@@ -82,7 +82,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2">
             <img src="/assets/icon.svg" alt="" width={20} height={20} className="size-5 shrink-0" />
             <span className="font-mono text-xs font-bold tracking-wider text-white uppercase">
-              SingBox // AUTH GATE
+              SingBox
             </span>
           </div>
           <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">

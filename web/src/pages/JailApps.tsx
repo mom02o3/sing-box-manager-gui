@@ -178,9 +178,7 @@ export default function JailApps() {
       )}
 
       <div className={sectionClass}>
-        <div className="flex items-center justify-between mb-3">
-          <p className="font-mono text-xs uppercase tracking-wider text-zinc-500">// JAIL_APPS · {apps.length}</p>
-        </div>
+        {!loading && <p className="mb-3 text-xs text-zinc-500">共 {apps.length} 个应用</p>}
         {apps.length === 0 ? (
           <p className="font-mono text-xs text-zinc-500 py-6 text-center">
             {loading ? '正在读取…' : '还没有 jail 应用。点击右上角“添加应用”从已安装的应用里选择。'}
@@ -252,7 +250,7 @@ export default function JailApps() {
         }}
       >
         <ModalContent>
-          <ModalHeader>ADD_JAIL_APP // 选择已有的 .desktop</ModalHeader>
+          <ModalHeader>选择已安装的应用</ModalHeader>
           <ModalBody>
             <Input
               size="sm"

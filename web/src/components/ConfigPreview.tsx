@@ -47,7 +47,7 @@ export default function ConfigPreview({ content, info, source, patchDraft }: Pro
       </div>
       {truncated && <p className="text-[11px] text-amber-700 dark:text-amber-400">片段不代表完整 JSON；差异判断、校验与应用仍使用完整配置。查看和下载的全文均已脱敏，仅供审阅。</p>}
       <pre tabIndex={0} aria-label={`${source} 配置预览`} className={`max-w-full text-[11px] font-mono leading-relaxed text-zinc-300 whitespace-pre ${source === 'previous' ? 'max-h-60' : 'max-h-[60vh]'} overflow-auto selection:bg-[#ff5722]`}>
-        {preview || (info?.bytes ? '// 无法预览：配置不是有效 JSON' : '// 尚无已应用配置')}
+        {preview || (info?.bytes ? '无法预览：配置不是有效 JSON' : '尚无已应用配置')}
       </pre>
     </div>
   );

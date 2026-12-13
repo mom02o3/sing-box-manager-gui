@@ -34,7 +34,7 @@ export default function UpdatePanel() {
         <div className="flex items-center gap-2">
           <ArrowUpCircle className="w-4 h-4 text-interface-orange" />
           <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-            SBM_UPDATE // 版本更新
+            版本更新
           </h2>
         </div>
         <span className="font-mono text-[10px] text-zinc-500">CURRENT: v{status.current_version}</span>
@@ -100,7 +100,7 @@ export default function UpdatePanel() {
         {status.available && latest && (
           <div className="rounded-[3px] bg-[#060608] border border-white/[0.08]">
             <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06]">
-              <span className="font-mono text-[11px] text-zinc-400">RELEASE_NOTES // {latest.name || `v${latest.version}`}</span>
+              <span className="font-mono text-[11px] text-zinc-400">发布说明：{latest.name || `v${latest.version}`}</span>
               {latest.url && (
                 <a href={latest.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-mono text-[11px] text-interface-orange hover:underline">
                   GitHub <ExternalLink className="w-3 h-3" />

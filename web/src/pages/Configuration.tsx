@@ -143,11 +143,6 @@ export default function Configuration() {
       {/* 极客头部 */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200/80 dark:border-white/[0.08] pb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5 font-mono text-[11px] text-[#ff5722] tracking-wider uppercase font-semibold">
-            <span>[ ARTIFACT // COMPILER & DIFF ]</span>
-            <span className="text-zinc-400 dark:text-zinc-600">--</span>
-            <span className="text-zinc-500 dark:text-zinc-400">SING-BOX JSON CONFIG</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white font-sans flex items-center gap-3">
             配置审阅与发布
           </h1>
@@ -282,7 +277,7 @@ export default function Configuration() {
       {Boolean(checkResult) && (
         <div className="rounded-[4px] border border-emerald-500/30 bg-[#070b09] overflow-hidden font-mono text-xs">
           <div className="h-8 px-4 border-b border-emerald-500/20 bg-emerald-950/20 flex items-center justify-between text-emerald-400">
-            <span>// 语法与运行时依赖校验通过 (PRE-FLIGHT VALIDATION PASSED)</span>
+            <span>语法与运行时依赖校验通过</span>
             <span className="text-[10px]">OK</span>
           </div>
           <pre className="p-4 text-[11px] text-zinc-300 whitespace-pre-wrap break-all">
@@ -294,7 +289,7 @@ export default function Configuration() {
       {/* 配置版本流水线 */}
       <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
         <div className="h-9 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
-          <span className="font-mono text-xs text-white font-semibold">// 历史快照版本 (CONFIG REVISIONS)</span>
+          <span className="font-mono text-xs text-white font-semibold">历史快照</span>
         </div>
         <div className="p-4 space-y-3 font-mono text-xs">
           <p className="text-zinc-500 text-[11px]">

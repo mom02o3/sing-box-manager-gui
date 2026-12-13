@@ -119,7 +119,10 @@ export default function Proxies() {
 
   return <div className="space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-white/10">
-      <div><p className="mb-1.5 font-mono text-[11px] tracking-wider text-[#ff5722]">[ RUNTIME // PROXIES ]</p><h1 className="text-2xl font-bold text-zinc-900 dark:text-white">代理</h1><p className="mt-2 text-xs text-zinc-500">先找到业务使用的代理组，再查看它当前选中的出口</p></div>
+      <div>
+        <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">代理</h1>
+        <p className="mt-2 text-xs text-zinc-500">先找到业务使用的代理组，再查看它当前选中的出口</p>
+      </div>
       <div className="flex gap-2">{!settings?.proxy_plan?.managed_only && <Button size="sm" className={controlClass} isDisabled={!settings || actionBusy} onPress={() => setShowPlan(true)}>统一节点来源</Button>}<Button size="sm" className={controlClass} isDisabled={Boolean(switching)} onPress={() => void runtime.refresh()} startContent={<RefreshCw className={`size-3.5 ${runtime.loading ? 'animate-spin' : ''}`} />}>刷新</Button></div>
     </header>
     <section className="rounded border border-zinc-200 bg-white p-4 text-xs leading-relaxed text-zinc-600 dark:border-white/10 dark:bg-[#0d0e12] dark:text-zinc-400">

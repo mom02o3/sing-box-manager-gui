@@ -97,7 +97,10 @@ export default function Connections() {
 
   return <div className="space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-white/10">
-      <div><p className="mb-1.5 font-mono text-[11px] tracking-wider text-[#ff5722]">[ RUNTIME // CONNECTIONS ]</p><h1 className="text-2xl font-bold text-zinc-900 dark:text-white">连接</h1><p className="mt-2 text-xs text-zinc-500">当前 sing-box 实例经过的流量与活动连接</p></div>
+      <div>
+        <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">连接</h1>
+        <p className="mt-2 text-xs text-zinc-500">当前 sing-box 实例经过的流量与活动连接</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2"><label className="flex items-center gap-2 text-xs text-zinc-500">刷新间隔<select aria-label="连接刷新间隔" value={preferences.refreshInterval} onChange={event => updatePreferences({ refreshInterval: Number(event.target.value) as 1000 | 2000 | 5000 })} className={`h-8 px-2 ${controlClass}`}><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option></select></label><Button size="sm" className={controlClass} startContent={paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />} onPress={() => setPaused(previous => !previous)}>{paused ? '恢复刷新' : '暂停刷新'}</Button><Button size="sm" className={controlClass} startContent={<RefreshCw className={`size-3.5 ${runtime.loading || clients.loading ? 'animate-spin' : ''}`} />} onPress={() => void refresh()}>刷新</Button></div>
     </header>
     <RuntimeStatus error={runtime.error} loading={runtime.loading} hasData={Boolean(snapshot)} />

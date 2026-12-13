@@ -427,11 +427,6 @@ export default function Rules() {
       {/* 极客头部与操作按钮 */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200/80 dark:border-white/[0.08] pb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5 font-mono text-[11px] text-[#ff5722] tracking-wider uppercase font-semibold">
-            <span>[ TRAFFIC // ROUTING POLICY ]</span>
-            <span className="text-zinc-400 dark:text-zinc-600">--</span>
-            <span className="text-zinc-500 dark:text-zinc-400">DECISION PIPELINE</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white font-sans flex items-center gap-3">
             分流规则引擎
           </h1>

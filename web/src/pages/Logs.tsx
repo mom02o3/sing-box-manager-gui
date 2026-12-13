@@ -234,7 +234,6 @@ export default function Logs() {
     <div className="flex h-[calc(100dvh-6rem)] min-h-[30rem] flex-col gap-5 md:h-[calc(100dvh-7rem)]">
       <div className="flex shrink-0 flex-col justify-between gap-4 border-b border-white/[0.08] pb-4 md:flex-row md:items-end">
         <div>
-          <div className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-[#ff5722]">[ CONSOLE // STREAM ]</div>
           <h1 className="text-2xl font-bold tracking-tight text-white">实时日志</h1>
           <p className="mt-1 text-xs text-zinc-500">{showingDomains ? '按域名查看最近观察到的连接状态与命中策略。' : '从日志文件增量接续；显示过滤不改变内核输出级别。导出最近最多 1000 行 / 256 KiB 尾部。'}</p>
         </div>

@@ -376,11 +376,6 @@ export default function Subscriptions() {
       }} confirmLabel="删除"><p>删除所选{deleteTarget?.type === 'subscription' ? '订阅及其节点' : deleteTarget?.type === 'node' ? '节点' : '过滤器'}？启用自动应用时会触发配置校验与应用。</p></ConfirmModal>
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200/80 dark:border-white/[0.08] pb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5 font-mono text-[11px] text-[#ff5722] tracking-wider uppercase font-semibold">
-            <span>[ NETWORK // PROXIES & NODES ]</span>
-            <span className="text-zinc-400 dark:text-zinc-600">--</span>
-            <span className="text-zinc-500 dark:text-zinc-400">SUBSCRIPTION POOL</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white font-sans flex items-center gap-3">
             节点与订阅管理
           </h1>
@@ -432,7 +427,7 @@ export default function Subscriptions() {
           tabContent: "text-slate-600 dark:text-zinc-400 group-data-[selected=true]:text-slate-950 dark:group-data-[selected=true]:text-white font-mono text-xs",
         }}
       >
-        <Tab key="subscriptions" title="// 订阅管理 (SUBS)">
+        <Tab key="subscriptions" title="订阅管理">
           {subscriptions.length === 0 ? (
             <div className="mt-4 p-12 rounded-[4px] border border-white/[0.08] bg-[#0b0c10] text-center font-mono">
               <Globe className="size-10 mx-auto text-zinc-700 mb-3 stroke-[1.5]" />
@@ -465,7 +460,7 @@ export default function Subscriptions() {
           />
         </Tab>
 
-        <Tab key="manual" title="// 手动节点 (CUSTOM)">
+        <Tab key="manual" title="手动节点">
           {manualNodes.length === 0 ? (
             <div className="mt-4 p-12 rounded-[4px] border border-white/[0.08] bg-[#0b0c10] text-center font-mono">
               <Server className="size-10 mx-auto text-zinc-700 mb-3 stroke-[1.5]" />
@@ -522,7 +517,7 @@ export default function Subscriptions() {
           )}
         </Tab>
 
-        <Tab key="filters" title="// 过滤器 (FILTERS)">
+        <Tab key="filters" title="过滤器">
           {filters.length === 0 ? (
             <div className="mt-4 p-12 rounded-[4px] border border-white/[0.08] bg-[#0b0c10] text-center font-mono">
               <FilterIcon className="size-10 mx-auto text-zinc-700 mb-3 stroke-[1.5]" />
@@ -594,7 +589,7 @@ export default function Subscriptions() {
           )}
         </Tab>
 
-        <Tab key="countries" title="// 按国家分组 (GEO)">
+        <Tab key="countries" title="按国家分组">
           {countryGroups.length === 0 ? (
             <div className="mt-4 p-12 rounded-[4px] border border-white/[0.08] bg-[#0b0c10] text-center font-mono">
               <Globe className="size-10 mx-auto text-zinc-700 mb-3 stroke-[1.5]" />

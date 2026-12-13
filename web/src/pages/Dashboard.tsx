@@ -62,16 +62,8 @@ export default function Dashboard() {
       {/* 极客头部与部署状态条 */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200/80 dark:border-white/[0.08] pb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5 font-mono text-[11px] text-[#ff5722] tracking-wider uppercase font-semibold">
-            <span>[ SYSTEM // OVERVIEW ]</span>
-            <span className="text-zinc-400 dark:text-zinc-600">--</span>
-            <span className="text-zinc-500 dark:text-zinc-400">CONTROL CENTER</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white font-sans flex items-center gap-3">
-            仪表盘控制台
-            <span className="text-xs font-mono font-normal px-2 py-0.5 rounded-[2px] bg-zinc-100 dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-400">
-              CLUSTER: LOCAL
-            </span>
+            仪表盘
           </h1>
         </div>
 
@@ -206,7 +198,7 @@ export default function Dashboard() {
           {/* 核心元数据网格 */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6">
             <div className="p-3.5 rounded-[3px] bg-zinc-50 dark:bg-[#08090d] border border-zinc-200/80 dark:border-white/[0.05]">
-              <span className="font-mono text-[10px] uppercase text-zinc-400 dark:text-zinc-500 tracking-wider">// VERSION</span>
+              <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">版本</span>
               <div className="flex items-center gap-1.5 mt-1 font-mono text-sm font-semibold text-zinc-900 dark:text-zinc-200">
                 <span>{serviceStatus?.version?.match(/version\s+([\d.]+)/)?.[1] || serviceStatus?.version || '-'}</span>
                 {serviceStatus?.version && (
@@ -228,14 +220,14 @@ export default function Dashboard() {
             </div>
 
             <div className="p-3.5 rounded-[3px] bg-zinc-50 dark:bg-[#08090d] border border-zinc-200/80 dark:border-white/[0.05]">
-              <span className="font-mono text-[10px] uppercase text-zinc-400 dark:text-zinc-500 tracking-wider">// PROCESS ID</span>
+              <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">进程 ID</span>
               <p className="mt-1 font-mono text-sm font-semibold text-zinc-900 dark:text-zinc-200">
                 {serviceStatus?.pid ? `#${serviceStatus.pid}` : 'NONE'}
               </p>
             </div>
 
             <div className="p-3.5 rounded-[3px] bg-zinc-50 dark:bg-[#08090d] border border-zinc-200/80 dark:border-white/[0.05]">
-              <span className="font-mono text-[10px] uppercase text-zinc-400 dark:text-zinc-500 tracking-wider">// STATUS CODE</span>
+              <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">运行状态</span>
               <p className="mt-1 font-mono text-sm font-semibold text-zinc-900 dark:text-zinc-200 flex items-center gap-2">
                 <span className={`size-2 rounded-full ${isRunning ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-600'}`}></span>
                 {isRunning ? 'OPERATIONAL' : 'OFFLINE'}
@@ -341,7 +333,7 @@ export default function Dashboard() {
       <div className="rounded-[4px] border border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0b0c10] shadow-2xs overflow-hidden">
         <div className="h-10 px-4 border-b border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#0e1017] flex items-center justify-between">
           <span className="font-mono text-xs text-zinc-700 dark:text-zinc-300 font-semibold tracking-wider uppercase">
-            // 订阅概览 (SUBSCRIPTIONS)
+            订阅概览
           </span>
           <button
             onClick={() => navigate('/subscriptions')}

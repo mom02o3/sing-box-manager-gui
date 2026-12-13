@@ -158,11 +158,6 @@ export default function Gateway() {
       {/* 极客头部与保存草案操作 */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200/80 dark:border-white/[0.08] pb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5 font-mono text-[11px] text-[#ff5722] tracking-wider uppercase font-semibold">
-            <span>[ SYSTEM // TOPOLOGY & HARDWARE ]</span>
-            <span className="text-zinc-400 dark:text-zinc-600">--</span>
-            <span className="text-zinc-500 dark:text-zinc-400">GATEWAY DEPLOYMENT</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white font-sans flex items-center gap-3">
             部署与设备策略
           </h1>
@@ -197,7 +192,7 @@ export default function Gateway() {
       <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
         <div className="h-10 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
           <span className="font-mono text-xs text-white font-semibold uppercase tracking-wider">
-            // 部署角色与目标系统 (TARGET ARCHITECTURE)
+            部署角色与目标系统
           </span>
           <div className="flex items-center gap-2 font-mono text-[10px]">
             <span className={`px-2 py-0.5 rounded-[2px] border ${saved ? 'bg-white/[0.04] border-white/[0.08] text-zinc-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'}`}>
@@ -270,8 +265,7 @@ export default function Gateway() {
       {dnsBypass && (
         <div className="rounded-[4px] border border-cyan-500/30 bg-[#070b10] overflow-hidden">
           <div className="h-9 px-4 border-b border-cyan-500/20 bg-cyan-950/20 flex items-center justify-between text-cyan-300 font-mono text-xs font-semibold">
-            <span>// DNS 分流旁路 · 外部网络拓扑前提声明</span>
-            <span className="text-[10px] text-cyan-400/80">PREREQUISITES</span>
+            <span>DNS 分流旁路的网络要求</span>
           </div>
           <div className="p-5 space-y-3 font-mono text-xs text-zinc-300">
             <ol className="list-decimal pl-5 space-y-1.5 leading-relaxed text-zinc-400">
@@ -303,7 +297,7 @@ export default function Gateway() {
             tab: "max-w-fit px-0 h-10 text-zinc-400 data-[selected=true]:text-white",
           }}
         >
-          <Tab key="network" title="// 接口与接管 (INTERFACES)">
+          <Tab key="network" title="接口与接管">
             <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] p-5 space-y-4 mt-3">
               <div className="grid md:grid-cols-2 gap-4">
                 <Input label="LAN 接口" placeholder="enp1s0" value={gateway.lan_interface} onValueChange={(value) => editGateway({ lan_interface: value })} variant="bordered" classNames={{ inputWrapper: "bg-black/40 border-white/[0.1] rounded-[3px]", label: "font-mono text-xs text-zinc-400", input: "font-mono text-xs text-white" }} />
@@ -349,13 +343,13 @@ export default function Gateway() {
             </div>
           </Tab>
 
-          <Tab key="devices" title="// 设备与策略 (DEVICES)">
+          <Tab key="devices" title="设备与策略">
             <div className="space-y-4 mt-3">
               {gatewayRole && linux ? <GatewayClients onConfigure={addDevice} /> : null}
               {/* 分组管理 */}
               <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
                 <div className="h-9 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
-                  <span className="font-mono text-xs text-white font-semibold">// 策略分组 (POLICY GROUPS)</span>
+                  <span className="font-mono text-xs text-white font-semibold">策略分组</span>
                   <Button size="sm" className="rounded-[2px] font-mono text-xs bg-white/[0.06] text-zinc-200 hover:text-white" startContent={<Plus size={12} />} onPress={() => edit({ device_groups: [...groups, { id: crypto.randomUUID(), name: '', policy: 'split', outbound: 'Proxy' }] })}>
                     添加分组
                   </Button>
@@ -379,7 +373,7 @@ export default function Gateway() {
               {/* 设备列表 */}
               <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
                 <div className="h-9 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
-                  <span className="font-mono text-xs text-white font-semibold">// 受管设备列表 (LAN HOSTS)</span>
+                  <span className="font-mono text-xs text-white font-semibold">受管设备列表</span>
                   <Button size="sm" className="rounded-[2px] font-mono text-xs bg-white/[0.06] text-zinc-200 hover:text-white" startContent={<Plus size={12} />} onPress={() => addDevice()}>
                     添加设备
                   </Button>
@@ -409,7 +403,7 @@ export default function Gateway() {
             </div>
           </Tab>
 
-          <Tab key="dns" title="// 局域网 DNS (LAN DNS)">
+          <Tab key="dns" title="局域网 DNS">
             <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] p-5 space-y-4 mt-3 font-mono text-xs">
               <div className="grid md:grid-cols-2 gap-4">
                 <Input label="LAN DNS 监听端口" type="number" min={1} max={65535} isReadOnly={dnsBypass} value={String(gateway.dns_port)} description={dnsBypass ? 'DHCP 下发的 DNS 地址使用标准 UDP 53 端口' : undefined} onValueChange={(value) => editGateway({ dns_port: Number(value) })} variant="bordered" classNames={{ inputWrapper: "bg-black/40 border-white/[0.1] rounded-[3px]" }} />
@@ -442,7 +436,7 @@ export default function Gateway() {
       <div className="rounded-[4px] border border-white/[0.09] bg-[#0b0c10] overflow-hidden shadow-lg">
         <div className="h-10 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
           <span className="font-mono text-xs text-white font-semibold uppercase tracking-wider">
-            // 安全验证与系统应用流水线 (EXECUTION PIPELINE)
+            配置检查与应用
           </span>
           <span className="font-mono text-[10px] text-zinc-500">STAGE: PRE-FLIGHT VERIFIED</span>
         </div>
@@ -514,7 +508,7 @@ export default function Gateway() {
       {/* 设备出站策略预期卡片 */}
       <div className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] overflow-hidden">
         <div className="h-9 px-4 border-b border-white/[0.08] bg-[#0e1017] flex items-center justify-between">
-          <span className="font-mono text-xs text-white font-semibold">// 设备出站预期解析 (EXPECTED POLICIES)</span>
+          <span className="font-mono text-xs text-white font-semibold">设备预期出站</span>
         </div>
         <div className="p-4 space-y-2.5 font-mono text-xs">
           {status?.devices?.length ? (

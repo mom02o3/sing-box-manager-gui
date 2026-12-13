@@ -531,11 +531,8 @@ export default function Settings() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-zinc-200/80 dark:border-white/[0.08]">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-[#ff5722] bg-orange-500/10 px-2 py-0.5 rounded-[2px] border border-orange-500/20 font-semibold">
-              05 // SYSTEM_CONFIG
-            </span>
             <span className="font-mono text-xs text-zinc-500">
-              HOST_OS: <span className="text-zinc-700 dark:text-zinc-300 font-semibold">{kernelInfo?.os || 'linux'}</span> /{' '}
+              系统：<span className="text-zinc-700 dark:text-zinc-300 font-semibold">{kernelInfo?.os || 'linux'}</span> /{' '}
               <span className="text-zinc-700 dark:text-zinc-300 font-semibold">{kernelInfo?.arch || 'unknown'}</span>
             </span>
           </div>
@@ -598,7 +595,7 @@ export default function Settings() {
 
       {/* 快捷导航定位 */}
       <div className="flex flex-wrap items-center gap-2 p-2 rounded-[3px] border border-white/[0.06] bg-default-100/40 dark:bg-black/30 text-xs font-mono">
-        <span className="text-[11px] text-zinc-500">// 快速跳转:</span>
+        <span className="text-[11px] text-zinc-500">快速跳转：</span>
         {!desktop && <button
           type="button"
           onClick={() => document.getElementById('section-update')?.scrollIntoView({ behavior: 'smooth' })}
@@ -646,7 +643,7 @@ export default function Settings() {
           <div className="flex items-center gap-2">
             <Terminal className="w-4 h-4 text-interface-orange" />
             <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-              SING_BOX_RUNTIME // 核心引擎
+              核心引擎
             </h2>
           </div>
           <span className="font-mono text-[10px] text-zinc-500">
@@ -745,7 +742,7 @@ export default function Settings() {
           <div className="flex items-center gap-2">
             <Radio className="w-4 h-4 text-interface-orange" />
             <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-              INBOUND_NETWORK // 端口与入站
+              端口与入站
             </h2>
           </div>
           <span className="font-mono text-[10px] text-zinc-500">
@@ -931,7 +928,7 @@ export default function Settings() {
           <div className="flex items-center gap-2">
             <Globe className="w-4 h-4 text-interface-orange" />
             <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-              DNS_ROUTER & HOSTS // 域名解析拓扑
+              DNS 与域名映射
             </h2>
           </div>
           <span className="font-mono text-[10px] text-zinc-500">
@@ -970,7 +967,7 @@ export default function Settings() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-mono text-xs font-semibold text-zinc-200">
-                  HOSTS_OVERRIDE // 静态域名映射
+                  静态域名映射
                 </h3>
                 <p className="font-mono text-[10px] text-zinc-500 mt-0.5">
                   优先级最高，仅直接作用于 sing-box 内核内联 DNS
@@ -1100,7 +1097,7 @@ export default function Settings() {
 
             {(!formData.hosts || formData.hosts.length === 0) && systemHosts.length === 0 && (
               <p className="font-mono text-xs text-zinc-600 text-center py-4">
-                // 暂无自定义 Hosts 映射规则
+                暂无自定义 Hosts 映射规则
               </p>
             )}
           </div>
@@ -1115,7 +1112,7 @@ export default function Settings() {
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-interface-orange" />
               <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-                CONTROL_API // 管理端口
+                管理端口
               </h2>
             </div>
           </div>
@@ -1170,7 +1167,7 @@ export default function Settings() {
             <div className="flex items-center gap-2">
               <Cpu className="w-4 h-4 text-interface-orange" />
               <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-                {desktop ? '自动化' : 'AUTOMATION // 守护流水线'}
+                自动化
               </h2>
             </div>
           </div>
@@ -1239,7 +1236,7 @@ export default function Settings() {
             <div className="flex items-center gap-2">
               <Server className="w-4 h-4 text-interface-orange" />
               <h2 className="font-mono text-xs font-semibold text-white tracking-wide uppercase">
-                SYSTEM_DAEMON // 开机自启与后台守护
+                开机自启与后台守护
               </h2>
             </div>
             {daemonStatus && (
@@ -1357,7 +1354,7 @@ export default function Settings() {
         <ModalContent>
           <ModalHeader className="flex items-center gap-2">
             <Download className="w-4 h-4 text-interface-orange" />
-            DOWNLOAD_KERNEL // 下载 sing-box 内核
+            下载 sing-box 内核
           </ModalHeader>
           <ModalBody>
             <div className="space-y-3">
@@ -1462,7 +1459,7 @@ export default function Settings() {
         <ModalContent>
           <ModalHeader className="flex items-center gap-2">
             <Server className="w-4 h-4 text-interface-orange" />
-            {editingHost ? 'EDIT_HOST // 编辑域名解析' : 'NEW_HOST // 添加域名映射'}
+            {editingHost ? '编辑域名映射' : '添加域名映射'}
           </ModalHeader>
           <ModalBody className="space-y-3">
             <Input

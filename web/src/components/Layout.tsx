@@ -113,7 +113,6 @@ export default function Layout({ children }: LayoutProps) {
                   SingBox
                   <span className="text-[#ff5722] text-[10px] tracking-normal font-normal">[DEV]</span>
                 </span>
-                <span className="text-[10px] font-mono text-zinc-500 tracking-tight">manager // console</span>
               </div>
             </Link>
 

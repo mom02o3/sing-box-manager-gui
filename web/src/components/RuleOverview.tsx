@@ -204,8 +204,8 @@ export default function RuleOverview(props: Props) {
         <div className="flex flex-wrap justify-between items-center gap-4 p-4 border-b border-white/[0.08] bg-[#0e1017]">
           <div>
             <h2 className="font-mono text-sm font-bold text-white flex items-center gap-2">
-              <span>// 已保存规则策略</span>
-              <span className="text-xs font-normal text-zinc-500">({allRules.length} TOTAL)</span>
+              <span>已保存规则</span>
+              <span className="text-xs font-normal text-zinc-500">共 {allRules.length} 条</span>
             </h2>
             <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
               流量匹配与出站分流策略 · {props.autoApply ? '自动应用模式' : '保存后需手动检查并应用'}
@@ -373,11 +373,8 @@ export default function RuleOverview(props: Props) {
       {overview && (
         <details id="rule-diagnostics" open={diagnosticsOpen} onToggle={(e) => setDiagnosticsOpen(e.currentTarget.open)} className="rounded-[4px] border border-white/[0.08] bg-[#0b0c10] p-4 font-mono text-xs">
           <summary className="cursor-pointer font-semibold text-zinc-300 hover:text-white flex items-center justify-between select-none">
-            <span className="flex items-center gap-2">
-              <span className="text-[#ff5722]">//</span>
-              <span>高级流水线诊断与执行顺序 (DIAGNOSTICS)</span>
-            </span>
-            <span className="text-[10px] text-zinc-500 uppercase">{diagnosticsOpen ? '[- COLLAPSE]' : '[+ EXPAND]'}</span>
+            <span>诊断与规则执行顺序</span>
+            <span className="text-[10px] text-zinc-500">{diagnosticsOpen ? '收起' : '展开'}</span>
           </summary>
           {diagnosticsOpen && (
             <div className="space-y-4 mt-4 pt-3 border-t border-white/[0.06]">
