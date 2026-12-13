@@ -26,8 +26,6 @@ export default {
       },
       fontFamily: {
         mono: [
-          "CommitMono",
-          "JetBrains Mono",
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",
@@ -36,7 +34,6 @@ export default {
           "monospace",
         ],
         sans: [
-          "Inter",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
