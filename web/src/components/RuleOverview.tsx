@@ -296,24 +296,27 @@ export default function RuleOverview(props: Props) {
                         </a>
                       )}
                     </td>
-                    <td className="py-3 px-3 min-w-40 max-w-xs break-words">
+                    <td className="py-3 px-3 min-w-40 max-w-[12.5rem]">
                       {row.group ? (
                         <select
                           value={row.group.outbound}
                           onChange={(e) => props.onGroupOutbound(row.group!, e.target.value)}
-                          className="h-7 text-xs font-mono bg-black/60 text-zinc-200 border border-white/[0.1] rounded-[2px] px-2 focus:border-[#ff5722] focus:outline-none"
+                          title={props.outboundOptions.find((opt) => opt.value === row.group?.outbound)?.label ?? row.group.outbound}
+                          className="h-7 max-w-44 truncate text-xs font-mono bg-black/60 text-zinc-200 border border-white/[0.1] rounded-[2px] px-2 focus:border-[#ff5722] focus:outline-none"
                         >
                           {props.outboundOptions.map((opt) => (
                             <option key={opt.value} value={opt.value}>{opt.label}</option>
                           ))}
                         </select>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-white/[0.04] border border-white/[0.08] text-zinc-300">
-                          <ArrowRight className="size-3 text-[#ff5722]" />
-                          <span>{row.outcome}</span>
+                        <span title={row.outcome} className="inline-flex max-w-44 items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-white/[0.04] border border-white/[0.08] text-zinc-300">
+                          <ArrowRight className="size-3 shrink-0 text-[#ff5722]" />
+                          <span className="min-w-0 truncate">{row.outcome}</span>
                         </span>
                       )}
-                      {row.group && overview?.outbound_redirects?.[row.group.outbound] && <p className="mt-1 text-[11px] text-[#ff5722]">整理后：{row.outcome}</p>}
+                      {row.group && overview?.outbound_redirects?.[row.group.outbound] && (
+                        <p title={`整理后：${row.outcome}`} className="mt-1 max-w-44 truncate text-[11px] text-[#ff5722]">整理后：{row.outcome}</p>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       <span className="inline-block whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded-[2px] bg-white/[0.04] border border-white/[0.08] text-zinc-400">
