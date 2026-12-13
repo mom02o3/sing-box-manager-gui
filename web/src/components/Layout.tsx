@@ -126,16 +126,7 @@ export default function Layout({ children }: LayoutProps) {
               ].filter(Boolean).join(' · ')}
               className="relative flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-black/40 hover:border-[#ff5722]/50 transition-colors"
             >
-              <span className="relative flex size-2">
-                {isRunning ? (
-                  <>
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full size-2 bg-emerald-500"></span>
-                  </>
-                ) : (
-                  <span className="relative inline-flex rounded-full size-2 bg-rose-500"></span>
-                )}
-              </span>
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${isRunning ? 'bg-emerald-500' : 'bg-rose-500'}`} />
               <span className="font-mono text-[9px] tracking-wider text-zinc-600 dark:text-zinc-400 font-semibold">
                 {serviceStatus?.sbm_version ? `v${serviceStatus.sbm_version}` : isRunning ? 'UP' : 'OFF'}
               </span>

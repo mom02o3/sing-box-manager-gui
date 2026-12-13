@@ -155,7 +155,7 @@ export default function ConfigurationImport() {
       <div className="rounded-[4px] border border-white/[0.08] bg-[#0a0a0e] overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2 bg-[#0d0e12] border-b border-white/[0.08]">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-interface-orange/80 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-interface-orange/80" />
             <span className="font-mono text-[11px] text-zinc-400 font-medium tracking-wide">
               JSON_PAYLOAD_BUFFER
             </span>

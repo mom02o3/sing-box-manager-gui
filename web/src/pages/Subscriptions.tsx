@@ -1054,16 +1054,7 @@ function SubscriptionCard({ subscription: sub, exclusion, onRefresh, onEdit, onD
         }}
       >
         <div className="flex items-center gap-3">
-          <span className="relative flex size-2.5">
-            {sub.enabled ? (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full size-2.5 bg-emerald-500"></span>
-              </>
-            ) : (
-              <span className="relative inline-flex rounded-full size-2.5 bg-zinc-600"></span>
-            )}
-          </span>
+          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${sub.enabled ? 'bg-emerald-500' : 'bg-zinc-600'}`} />
           <div>
             <div className="flex items-center gap-2">
               <h3 className="font-mono text-base font-bold text-white tracking-tight">{sub.name}</h3>

@@ -111,7 +111,7 @@ export default function Dashboard() {
 
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] border border-zinc-200 dark:border-white/[0.06] bg-zinc-100 dark:bg-black/60 font-mono text-[10px]">
-              <span className={`size-1.5 rounded-full ${isRunning ? 'bg-emerald-500 animate-ping' : 'bg-rose-500'}`}></span>
+              <span aria-hidden="true" className={`size-1.5 rounded-full ${isRunning ? 'bg-emerald-500' : 'bg-rose-500'}`} />
               <span className={isRunning ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
                 {isRunning ? 'RUNNING' : 'STOPPED'}
               </span>

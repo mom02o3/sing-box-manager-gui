@@ -515,7 +515,7 @@ export default function Settings() {
     return (
       <div className="flex items-center justify-center p-12 text-zinc-500 font-mono text-xs">
         <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-interface-orange animate-ping" />
+          <div className="w-2 h-2 rounded-full bg-interface-orange" />
           <span>INITIALIZING_SETTINGS_STORE...</span>
         </div>
       </div>
@@ -569,7 +569,7 @@ export default function Settings() {
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border border-amber-500/50 bg-amber-500/10 font-mono text-[11px] text-amber-700 dark:text-amber-300"
               title={`未保存的修改：${changeSummary}`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
               {changedKeys.length} 项未保存
             </span>
           ) : (
@@ -1309,7 +1309,7 @@ export default function Settings() {
         <div className="flex items-start gap-2.5 font-mono text-xs text-default-500 min-w-0">
           {isDirty ? (
             <>
-              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5 animate-pulse" />
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="font-semibold text-amber-700 dark:text-amber-300">
                   有 {changedKeys.length} 项修改尚未保存，点击右侧"保存所有设置"后才会生效。

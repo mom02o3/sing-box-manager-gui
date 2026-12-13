@@ -170,7 +170,7 @@ export default function RuleOverview(props: Props) {
           {overview ? (
             <>
               <span className="flex items-center gap-2">
-                <span className={`size-2 rounded-full ${overview.running ? 'bg-emerald-400 animate-ping' : 'bg-zinc-600'}`} />
+                <span aria-hidden="true" className={`size-2 rounded-full ${overview.running ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
                 <span className="text-zinc-300">{overview.running ? 'CORE: ACTIVE' : 'CORE: OFFLINE'}</span>
               </span>
               <span className={`text-[10px] px-2 py-0.5 rounded-[2px] border ${
