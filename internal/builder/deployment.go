@@ -212,11 +212,12 @@ func (b *ConfigBuilder) policyDNSRules(outbounds []Outbound) []DNSRule {
 	for _, r := range b.settings.SplitDNS {
 		rules = append(rules, DNSRule{SourceCIDRs: r.SourceCIDRs, DomainSuffix: r.DomainSuffix, Server: "dns_" + r.Server, Action: "route"})
 	}
-	// 只把 DNS 可判断的域名条件映射进 DNS，端口/流量协议规则不得过度扩大。
+	// 普通 DNS 管道不投影末尾规则，避免在预设和独立的导入 DNS 规则之前命中。
+	// DNS 旁路会另按完整流量次序投影；端口/流量协议不得过度扩大。
 	sorted := append([]storage.Rule{}, b.rules...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Priority < sorted[j].Priority })
 	for _, r := range sorted {
-		if !r.Enabled || len(r.Network)+len(r.Protocol)+len(r.Ports)+len(r.PortRanges)+len(r.ProcessNames) > 0 {
+		if !r.Enabled || r.Placement == storage.RulePlacementTail || len(r.Network)+len(r.Protocol)+len(r.Ports)+len(r.PortRanges)+len(r.ProcessNames) > 0 {
 			continue
 		}
 		kind := ""
@@ -431,7 +432,7 @@ func (b *ConfigBuilder) applyImported(c *SingBoxConfig) error {
 		c.Outbounds = append(c.Outbounds, item)
 	}
 
-	// 所有管理器策略先于导入规则；保留导入规则的原始次序。
+	// 导入规则接在管理器前置策略之后，保留原始次序。末尾补充规则在调用方追加。
 	prefix := c.Route.Rules
 	for _, r := range p.Rules {
 		prefix = append(prefix, RouteRule(r))

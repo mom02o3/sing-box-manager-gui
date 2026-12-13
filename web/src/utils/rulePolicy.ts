@@ -17,7 +17,7 @@ export function createSTUNRule(rules: Rule[], outbound = 'Proxy'): Omit<Rule, 'i
   return {
     name: '设备 STUN 代理', rule_type: 'match', values: [], source_cidrs: [],
     protocol: ['stun'], outbound, enabled: true,
-    priority: rules.reduce((lowest, rule) => Math.min(lowest, rule.priority), 100) - 1,
+    priority: rules.reduce((lowest, rule) => rule.placement === 'tail' ? lowest : Math.min(lowest, rule.priority), 100) - 1,
   };
 }
 

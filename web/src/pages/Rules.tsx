@@ -15,7 +15,7 @@ import {
 import { AppSelect, SelectItem } from '../components/AppSelect';
 import { Plus, CheckCircle, XCircle } from 'lucide-react';
 import { useStore } from '../store';
-import { errorMessage, nodeApi, ruleSetApi } from '../api';
+import { errorMessage, nodeApi, ruleApi, ruleSetApi } from '../api';
 import type { Node, Rule, RuleGroup } from '../store';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
@@ -272,13 +272,13 @@ export default function Rules() {
     setOverviewRevision((value) => value + 1);
   };
 
-  const handleAddRule = () => {
+  const handleAddRule = (placement: Rule['placement'] = '') => {
     refreshCustomRuleSets();
     setSTUNTemplate(false);
     setRequireSource(false);
     setSourceText('');
     setEditingRule(null);
-    setFormData(defaultRule);
+    setFormData({ ...defaultRule, placement });
     setValuesText('');
     setPortsText('');
     setValidationResults({});
@@ -306,6 +306,7 @@ export default function Rules() {
       outbound: rule.outbound,
       enabled: rule.enabled,
       priority: rule.priority,
+      placement: rule.placement || '',
       source_cidrs: rule.source_cidrs || [],
       network: rule.network || [],
       protocol: rule.protocol || [],
@@ -416,6 +417,19 @@ export default function Rules() {
     setOverviewRevision((value) => value + 1);
   };
 
+  const handleMoveTail = async (rule: Rule, neighbor: Rule, step: -1 | 1) => {
+    try {
+      const { data } = await ruleApi.moveTail(rule.id, neighbor.id, step);
+      if (data.warning) toast.info(data.warning);
+      else toast.success(autoApply ? '末尾规则顺序已保存' : '顺序已保存，请检查并应用');
+    } catch (cause) {
+      toast.error(errorMessage(cause, '无法调整规则顺序'));
+    } finally {
+      await fetchRules();
+      setOverviewRevision(value => value + 1);
+    }
+  };
+
   const selectedCustomRuleSet = customRuleSets?.find(set => set.tag === formData.values[0]);
   const domainPolicy = rules.find(rule => rule.id === domainPolicyID);
   const missingMatchValue = formData.rule_type === 'rule_set'
@@ -449,7 +463,7 @@ export default function Rules() {
             size="sm"
             className="rounded-[3px] font-mono text-xs bg-[#ff5722] hover:bg-[#ff6e40] text-white font-semibold uppercase tracking-wider shadow-geek-glow"
             startContent={<Plus size={14} className="fill-current" />}
-            onPress={handleAddRule}
+            onPress={() => handleAddRule()}
           >
             添加分流规则
           </Button>
@@ -498,6 +512,8 @@ export default function Rules() {
         groups={ruleGroups}
         outbounds={settings?.imported_policy?.outbounds}
         outboundOptions={getAllOutboundOptions()}
+        onAddTail={() => handleAddRule('tail')}
+        onMoveTail={handleMoveTail}
         onEdit={handleEditRule}
         onDelete={handleDeleteRule}
         onToggle={handleToggleCustomRule}
@@ -741,6 +757,18 @@ export default function Rules() {
                 ))}
               </AppSelect>
 
+              {(!stunTemplate || editingRule !== null) && editingRule?.id !== domainBlocklistID && (
+                <AppSelect
+                  label="匹配位置"
+                  selectedKeys={[formData.placement === 'tail' ? 'tail' : 'early']}
+                  onChange={(e) => { if (e.target.value) setFormData({ ...formData, placement: e.target.value === 'tail' ? 'tail' : '' }); }}
+                  description={formData.placement === 'tail' ? '仅匹配前面的规则未处理的流量；在列表底部调整末尾规则的顺序。' : '在预设和导入规则之前匹配。'}
+                >
+                  <SelectItem key="early">预设之前（默认）</SelectItem>
+                  <SelectItem key="tail">末尾补充（导入规则之后）</SelectItem>
+                </AppSelect>
+              )}
+              {formData.placement !== 'tail' && (
               <Input
                 type="number"
                 label="优先级 (Priority)"
@@ -756,6 +784,7 @@ export default function Rules() {
                   input: "font-mono text-xs text-white",
                 }}
               />
+              )}
 
               <div className="flex items-center justify-between p-2.5 rounded-[3px] bg-white/[0.02] border border-white/[0.05]">
                 <span className="font-mono text-xs text-zinc-300">是否立即启用该规则</span>

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -355,11 +356,42 @@ func (s *JSONStore) UpdateRule(rule Rule) error {
 
 	for i := range s.data.Rules {
 		if s.data.Rules[i].ID == rule.ID {
-			s.data.Rules[i] = clone(rule)
+			if rule.Placement == RulePlacementTail && s.data.Rules[i].Placement != RulePlacementTail {
+				s.data.Rules = append(slices.Delete(s.data.Rules, i, i+1), clone(rule))
+			} else {
+				s.data.Rules[i] = clone(rule)
+			}
 			return s.saveInternal()
 		}
 	}
 	return fmt.Errorf("规则不存在: %s", rule.ID)
+}
+
+var ErrTailRuleOrderChanged = errors.New("末尾规则顺序已变化，请刷新后重试")
+
+// MoveTailRule updates the order under the lock and verifies the neighbor the UI saw.
+func (s *JSONStore) MoveTailRule(id, neighborID string, step int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if step != -1 && step != 1 {
+		return ErrTailRuleOrderChanged
+	}
+	rules := s.data.Rules
+	i := slices.IndexFunc(rules, func(r Rule) bool { return r.ID == id && r.Placement == RulePlacementTail })
+	if i < 0 {
+		return ErrTailRuleOrderChanged
+	}
+	for j := i + step; j >= 0 && j < len(rules); j += step {
+		if rules[j].Placement != RulePlacementTail {
+			continue
+		}
+		if rules[j].ID != neighborID {
+			break
+		}
+		rules[i], rules[j] = rules[j], rules[i]
+		return s.saveInternal()
+	}
+	return ErrTailRuleOrderChanged
 }
 
 // SaveDomainPolicies 在同一次写入中保存域名策略，空的启用列表使用默认值。

@@ -43,6 +43,18 @@ export function describeMatch(rule: Match): { source: string; traffic: string; a
   return { source: source ? `来自 ${source}` : '所有来源', traffic: parts.join(' · ') || '全部流量', advanced: false };
 }
 
+// Only flag plain, unconditional terminal actions; never guess at logical or unknown fields.
+export function isUnconditionalRoute(rule: Match): boolean {
+  if (!rule || typeof rule !== 'object') return false;
+  if (rule.invert !== undefined && rule.invert !== false) return false;
+  if (rule.type !== undefined && rule.type !== '' && rule.type !== 'default') return false;
+  const action = rule.action || 'route';
+  if (action === 'route' && (typeof rule.outbound !== 'string' || !rule.outbound)) return false;
+  if (action !== 'route' && action !== 'reject') return false;
+  const options = action === 'route' ? ['outbound', 'override_address', 'override_port'] : ['method', 'no_drop'];
+  return Object.keys(rule).every(key => ['type', 'action', 'invert', ...options].includes(key));
+}
+
 export function customRuleMatch(rule: Rule, ruleSetNames: Record<string, string> = {}): Match {
   const match: Match = {
     source_ip_cidr: rule.source_cidrs, network: rule.network, protocol: rule.protocol,

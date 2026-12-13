@@ -24,10 +24,11 @@
 1. 协议嗅探 / DNS 处理
 2. 设备来源策略
 3. hosts
-4. 自定义规则（priority 从小到大，同级按存储顺序；`custom-domain-reject` 拦截集合通常排在最前）
+4. 前置自定义规则（priority 从小到大，同级按存储顺序；`custom-domain-reject` 拦截集合通常排在最前）
 5. 预设规则组
 6. 导入规则（保持原有顺序）
-7. final 出站（`dns.final_outbound`，默认 Proxy）
+7. 末尾补充规则（按区块内顺序，只匹配前面规则未处理的流量）
+8. final 出站（`dns.final_outbound`，默认 Proxy）
 
 同一条规则内的条件联合匹配：目的条件（域名/IP/规则集）之间是「或」，与来源、端口、协议之间是「与」。
 

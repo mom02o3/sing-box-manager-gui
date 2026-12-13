@@ -451,7 +451,7 @@ func applyBlocklistOp(data *storage.AppData, op *agentOp) error {
 	}
 	priority := 0
 	for _, r := range data.Rules {
-		if r.Priority <= priority {
+		if r.Placement != storage.RulePlacementTail && r.Priority <= priority {
 			if r.Priority == math.MinInt {
 				return fmt.Errorf("现有规则优先级已达下限，请先调整优先级")
 			}

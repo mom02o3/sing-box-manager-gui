@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Button, Spinner, Switch, Tab, Tabs } from '@nextui-org/react';
-import { ArrowRight, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { errorMessage, ruleApi } from '../api';
 import { isDomainPolicy } from '../api/domainPolicies';
 import type { DevicePolicy, Rule, RuleGroup } from '../store';
-import { actionLabel, applicationStatus, customRuleMatch, describeMatch, outboundLabel } from '../utils/rulePresentation';
+import { actionLabel, applicationStatus, customRuleMatch, describeMatch, isUnconditionalRoute, outboundLabel } from '../utils/rulePresentation';
 import ImportedRuleEditor from './ImportedRuleEditor';
 import type { ImportedRuleSelection } from './ImportedRuleEditor';
 import ConfirmModal from './ConfirmModal';
@@ -14,6 +14,7 @@ import { toast } from './Toast';
 interface RouteSnapshot { rules: Record<string, unknown>[]; final: string }
 interface Overview {
   outbound_redirects?: Record<string, string>;
+  route_rules_patched?: boolean;
   draft: RouteSnapshot | null; draft_error: string;
   applied: RouteSnapshot | null; applied_error: string;
   applied_hash: string; changed: boolean | null; running: boolean; role: string;
@@ -30,6 +31,8 @@ interface Props {
   groups: RuleGroup[];
   outbounds: unknown;
   outboundOptions: { value: string; label: string }[];
+  onAddTail: () => void;
+  onMoveTail: (rule: Rule, neighbor: Rule, step: -1 | 1) => Promise<void>;
   onEdit: (rule: Rule) => void;
   onDelete: (rule: Rule) => void;
   onToggle: (rule: Rule) => void;
@@ -39,7 +42,7 @@ interface Props {
 }
 interface ReadableRule {
   id: string; title: string; source: string; traffic: string; outcome: string;
-  origin: '自定义' | '预设' | '导入' | '设备'; enabled: boolean; advanced?: boolean;
+  origin: '自定义' | '预设' | '导入' | '设备' | '末尾补充'; enabled: boolean; advanced?: boolean;
   rule?: Rule; group?: RuleGroup; inactive?: string;
   importedIndex?: number; importedRule?: Record<string, unknown>;
 }
@@ -53,11 +56,13 @@ function savedRules(overview: Overview | null, props: Props): ReadableRule[] {
     outcome: device.policy === 'split' ? '普通分流' : device.policy === 'direct' ? '整机直连' : device.policy === 'bypass' ? '绕过接管' : `严格全代理 · ${effective(device.outbound)}`,
     inactive: overview?.role !== 'gateway' ? '仅网关模式使用' : undefined,
   }));
-  const custom = [...props.rules].sort((a, b) => a.priority - b.priority).map((rule): ReadableRule => ({
+  const managedRow = (rule: Rule): ReadableRule => ({
     id: `custom-${rule.id}`, title: rule.name, ...describeMatch(customRuleMatch(rule, props.ruleSetNames)),
     ...(isDomainPolicy(rule.id) && !rule.values.length ? { traffic: '尚未添加域名后缀' } : {}),
-    origin: '自定义', enabled: rule.enabled, outcome: outboundLabel(effective(rule.outbound), props.outbounds), rule,
-  }));
+    origin: rule.placement === 'tail' ? '末尾补充' : '自定义', enabled: rule.enabled, outcome: outboundLabel(effective(rule.outbound), props.outbounds), rule,
+  });
+  const custom = props.rules.filter(rule => rule.placement !== 'tail').sort((a, b) => a.priority - b.priority).map(managedRow);
+  const tail = props.rules.filter(rule => rule.placement === 'tail').map(managedRow);
   const groups = props.groups.map((group): ReadableRule => ({
     id: `group-${group.id}`, title: group.name, source: '所有来源',
     traffic: [group.site_rules?.length ? `网站分类：${group.site_rules.join('、')}` : '', group.ip_rules?.length ? `IP 分类：${group.ip_rules.join('、')}` : ''].filter(Boolean).join(' · ') || '尚未配置匹配条件',
@@ -68,7 +73,7 @@ function savedRules(overview: Overview | null, props: Props): ReadableRule[] {
     outcome: actionLabel({ ...rule, outbound: effective(String(rule.outbound || '')) }, props.outbounds),
     importedIndex: index, importedRule: rule,
   }));
-  return [...devices, ...custom, ...groups, ...imported];
+  return [...devices, ...custom, ...groups, ...imported, ...tail];
 }
 
 function RuleSequence({ snapshot, error }: { snapshot: RouteSnapshot | null; error: string }) {
@@ -82,6 +87,7 @@ function RuleSequence({ snapshot, error }: { snapshot: RouteSnapshot | null; err
             <details>
               <summary className="cursor-pointer text-zinc-300 hover:text-white break-all flex items-center gap-2">
                 <span className="text-[#ff5722] font-semibold">{String(index + 1).padStart(2, '0')}.</span>
+                {isUnconditionalRoute(rule) && <span className="shrink-0 text-amber-400">无条件终结</span>}
                 <span className="truncate">{JSON.stringify(rule)}</span>
               </summary>
               <pre className="mt-2 text-[11px] p-2 bg-black/60 rounded text-zinc-400 whitespace-pre-wrap break-all border border-white/[0.04]">
@@ -110,6 +116,7 @@ export default function RuleOverview(props: Props) {
   const [deletingImported, setDeletingImported] = useState<{ index: number; revision: string; traffic: string; outcome: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [movingTail, setMovingTail] = useState(false);
 
   const deleteImportedRule = async () => {
     if (!deletingImported || deleting) return;
@@ -134,7 +141,18 @@ export default function RuleOverview(props: Props) {
   }, [refresh, props.revision]);
 
   const allRules = savedRules(overview, props);
-  const filtered = allRules.filter((row) => `${row.title} ${row.source} ${row.traffic} ${row.outcome} ${row.origin}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const filtered = allRules.filter(row => `${row.title} ${row.source} ${row.traffic} ${row.outcome} ${row.origin}`.toLowerCase().includes(needle));
+  const regular = filtered.filter(row => row.origin !== '末尾补充');
+  const tail = filtered.filter(row => row.origin === '末尾补充');
+  const catchAll = overview?.draft?.rules.findIndex(isUnconditionalRoute) ?? -1;
+  const moveTail = async (index: number, step: -1 | 1) => {
+    const rule = tail[index]?.rule, neighbor = tail[index + step]?.rule;
+    if (!rule || !neighbor || needle || movingTail) return;
+    setMovingTail(true);
+    try { await props.onMoveTail(rule, neighbor, step); }
+    finally { setMovingTail(false); }
+  };
   const reviewLink = overview?.role === 'gateway' ? '/gateway' : '/configuration';
   const configStatus = overview ? applicationStatus(overview) : '';
 
@@ -223,11 +241,7 @@ export default function RuleOverview(props: Props) {
           </div>
         </div>
 
-        {!overview && !allRules.length ? (
-          <div className="p-8 text-center font-mono text-xs text-zinc-500">
-            {error ? '规则状态读取失败，请点击右上角刷新重试' : '正在读取分流规则流水线...'}
-          </div>
-        ) : filtered.length ? (
+        {(
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left font-mono">
               <thead className="text-[10px] text-zinc-500 uppercase tracking-wider bg-black/40 border-b border-white/[0.06]">
@@ -239,7 +253,33 @@ export default function RuleOverview(props: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
-                {filtered.slice(0, limit).map((row) => (
+                {[{ key: 'regular', rows: regular.slice(0, limit) }, { key: 'tail', rows: tail }].map(section => (
+                  <Fragment key={section.key}>
+                    {section.key === 'regular' && section.rows.length === 0 && (
+                      <tr><td colSpan={4} className="p-8 text-center text-zinc-500">
+                        {!overview && !allRules.length ? (error ? '规则状态读取失败，请刷新重试' : '正在读取分流规则流水线…') : needle ? '未找到符合条件的前置规则' : '暂无前置规则'}
+                      </td></tr>
+                    )}
+                    {section.key === 'tail' && (
+                      <tr>
+                        <td colSpan={4} className="border-t border-white/10 bg-[#0e1017] p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold text-zinc-100">末尾补充规则</h3>
+                              <p className="mt-1 text-[11px] text-zinc-400">排在预设和导入规则之后、最终兜底之前，只有前面的规则都未处理才会匹配。{needle ? ' 清空搜索后可调整顺序。' : ''}</p>
+                            </div>
+                            <Button size="sm" variant="flat" className="rounded bg-[#ff5722]/10 text-[#ff754a]" startContent={<Plus className="size-4" />} onPress={props.onAddTail}>添加末尾规则</Button>
+                          </div>
+                          {catchAll >= 0 && (
+                            <p role="status" className="mt-2 rounded bg-amber-400/10 px-2 py-1.5 text-xs text-amber-300">
+                              草案第 {catchAll + 1} 条为无条件终结规则。{overview?.route_rules_patched ? '排在它之后的规则不会执行；此草案含路由补丁，请在执行顺序中核对末尾规则的位置。' : '末尾补充规则不会执行；若要覆盖，请将该补充规则放到「预设之前」。'}
+                            </p>
+                          )}
+                          {section.rows.length === 0 && <p className="mt-2 text-[11px] text-zinc-500">{needle ? '未找到符合条件的末尾规则' : '暂无末尾规则'}</p>}
+                        </td>
+                      </tr>
+                    )}
+                    {section.rows.map((row, index) => (
                   <tr key={row.id} className={`hover:bg-white/[0.02] transition-colors ${!row.enabled || row.inactive ? 'opacity-40' : ''}`}>
                     <td className="py-3 px-4 min-w-56 max-w-xl break-words">
                       <div className="font-semibold text-zinc-200">{row.title || row.traffic}</div>
@@ -284,6 +324,11 @@ export default function RuleOverview(props: Props) {
                       <div className="flex justify-end items-center gap-1.5 whitespace-nowrap">
                         {row.rule ? (
                           <>
+                            {section.key === 'tail' && ([-1, 1] as const).map(step => (
+                              <Button key={step} isIconOnly size="sm" variant="light" className="size-6 min-w-0 rounded text-zinc-300" aria-label={`${step === -1 ? '上移' : '下移'} ${row.title}`} isDisabled={movingTail || !!needle || !tail[index + step]} onPress={() => void moveTail(index, step)}>
+                                {step === -1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />}
+                              </Button>
+                            ))}
                             <Button
                               isIconOnly
                               size="sm"
@@ -333,25 +378,16 @@ export default function RuleOverview(props: Props) {
                       </div>
                     </td>
                   </tr>
+                    ))}
+                    {section.key === 'regular' && regular.length > limit && (
+                      <tr><td colSpan={4} className="p-3 text-center">
+                        <Button size="sm" className="rounded bg-white/[0.04] text-xs text-zinc-300" onPress={() => setLimit(value => value + 20)}>加载更多 (剩余 {regular.length - limit} 条)</Button>
+                      </td></tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
-          </div>
-        ) : (
-          <div className="p-8 text-center font-mono text-xs text-zinc-500">
-            {query.trim() ? '未找到符合条件的规则' : '暂未设置分流规则，点击上方添加规则'}
-          </div>
-        )}
-
-        {filtered.length > limit && (
-          <div className="p-3 border-t border-white/[0.06] text-center">
-            <Button
-              size="sm"
-              className="rounded-[2px] font-mono text-xs bg-white/[0.04] border border-white/[0.08] text-zinc-300 hover:text-white"
-              onPress={() => setLimit((v) => v + 20)}
-            >
-              加载更多 (剩余 {filtered.length - limit} 条)
-            </Button>
           </div>
         )}
 
@@ -379,7 +415,7 @@ export default function RuleOverview(props: Props) {
           {diagnosticsOpen && (
             <div className="space-y-4 mt-4 pt-3 border-t border-white/[0.06]">
               <p className="text-zinc-500 text-[11px] leading-relaxed">
-                路由匹配管道：嗅探 / DNS &rarr; 设备策略 &rarr; hosts &rarr; 自定义规则 (按优先级升序) &rarr; 预设规则组 &rarr; 导入规则次序 &rarr; 最终兜底出站。
+                路由匹配管道：嗅探 / DNS &rarr; 设备策略 &rarr; hosts &rarr; 自定义规则 (按优先级升序) &rarr; 预设规则组 &rarr; 导入规则 &rarr; 末尾补充规则 &rarr; 最终兜底出站。
               </p>
               <Tabs
                 aria-label="诊断版本"

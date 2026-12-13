@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionLabel, applicationStatus, customRuleMatch, describeMatch, outboundLabel } from './rulePresentation.ts';
+import { actionLabel, applicationStatus, customRuleMatch, describeMatch, isUnconditionalRoute, outboundLabel } from './rulePresentation.ts';
 
 test('易读摘要保留来源、协议和目标限制', () => {
   assert.deepEqual(describeMatch({ source_ip_cidr: ['192.0.2.10/32'], protocol: 'stun', outbound: 'Proxy' }), {
@@ -42,4 +42,15 @@ test('应用状态区分未应用、读取失败、无效草案与相同配置',
   assert.equal(applicationStatus({ ...state, applied: {}, changed: false }), '配置已应用');
   assert.equal(applicationStatus({ ...state, applied: {}, changed: true }), '有修改待应用');
   assert.equal(applicationStatus({ ...state, draft_error: 'invalid', applied: {}, changed: false }), '当前设置需要修正');
+});
+
+test('仅无条件、终结匹配的规则才会标记为覆盖末尾规则', () => {
+  assert.equal(isUnconditionalRoute({ outbound: 'DIRECT' }), true);
+  assert.equal(isUnconditionalRoute({ type: 'default', action: 'route', outbound: 'Proxy', invert: false }), true);
+  assert.equal(isUnconditionalRoute({ action: 'reject', method: 'drop' }), true);
+  for (const rule of [null, {}, { action: 'sniff' }, { action: 'route-options', override_port: 80 },
+    { outbound: 'DIRECT', domain: ['example.test'] }, { action: 'reject', invert: true },
+    { type: 'logical', action: 'reject' }, { action: 'reject', unknown_match: true }]) {
+    assert.equal(isUnconditionalRoute(rule), false);
+  }
 });

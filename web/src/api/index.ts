@@ -82,6 +82,7 @@ export const ruleApi = {
   getAll: () => api.get('/rules'),
   add: (data: unknown) => api.post('/rules', data),
   update: (id: string, data: unknown) => api.put(`/rules/${id}`, data),
+  moveTail: (id: string, neighborID: string, step: -1 | 1) => api.put(`/rules/${id}/tail-position`, { neighbor_id: neighborID, step }, { timeout: 120000 }),
   delete: (id: string) => api.delete(`/rules/${id}`, { timeout: 120000 }),
 };
 

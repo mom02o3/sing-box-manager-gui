@@ -80,6 +80,7 @@ export interface Rule {
   outbound: string;
   enabled: boolean;
   priority: number;
+  placement?: '' | 'tail';
 }
 
 export interface RuleGroup {

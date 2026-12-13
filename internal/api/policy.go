@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -49,7 +50,17 @@ func (s *Server) rulesOverview(c *gin.Context) {
 	}
 	builder := s.dataBuilder(data, true)
 	result["outbound_redirects"] = builder.ProxyRedirects()
-	candidate, buildErr := buildPublishedConfig(builder, data)
+	rendered, buildErr := renderConfig(builder, settings, data.PatchState().Published)
+	candidate := rendered.raw
+	touchesRules := func(path string) bool {
+		return path == "" || path == "/route" || path == "/route/rules" || strings.HasPrefix(path, "/route/rules/")
+	}
+	for _, change := range rendered.changes {
+		if change.Op != "test" && (touchesRules(change.Path) || (change.Op == "move" && touchesRules(change.From))) {
+			result["route_rules_patched"] = true
+			break
+		}
+	}
 	if buildErr != nil {
 		result["draft_error"] = buildErr.Error()
 	} else {

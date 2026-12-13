@@ -287,6 +287,7 @@ func (s *Server) setupRoutes() {
 		api.POST("/rules/domain-policies/:id/domains", s.editDomainPolicy)
 		api.POST("/rules", s.addRule)
 		api.PUT("/rules/:id", s.updateRule)
+		api.PUT("/rules/:id/tail-position", s.moveTailRule)
 		api.DELETE("/rules/:id", s.deleteRule)
 		api.GET("/custom-rule-sets", s.listCustomRuleSets)
 		api.GET("/custom-rule-sets/:tag", s.getCustomRuleSet)
@@ -657,6 +658,30 @@ func (s *Server) updateRule(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "更新成功"})
+}
+
+func (s *Server) moveTailRule(c *gin.Context) {
+	var req struct {
+		NeighborID string `json:"neighbor_id" binding:"required"`
+		Step       int    `json:"step"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Step != -1 && req.Step != 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择一条相邻的末尾规则并指定移动方向"})
+		return
+	}
+	if err := s.store.MoveTailRule(c.Param("id"), req.NeighborID, req.Step); err != nil {
+		status := http.StatusInternalServerError
+		if err == storage.ErrTailRuleOrderChanged {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	if err := s.autoApplyConfig(); err != nil {
+		c.JSON(http.StatusOK, gin.H{"warning": "顺序已保存，但自动应用配置失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "顺序已保存"})
 }
 
 func (s *Server) deleteRule(c *gin.Context) {

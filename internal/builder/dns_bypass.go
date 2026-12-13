@@ -14,7 +14,7 @@ func (b *ConfigBuilder) dnsBypass() bool {
 
 // configureDNSBypass 投影 DNS 能判断的条件；流量端口、嗅探协议和目的 IP 绝不剥离。
 // FakeIP 映射只保存域名身份，出站仍在每次连接按原始来源和完整路由规则选择。
-func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig) error {
+func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig, importedStart, importedEnd int) error {
 	g := gateway.Normalize(b.settings.Gateway)
 	if g.DNSSource == "router" {
 		for _, r := range c.Route.Rules {
@@ -65,10 +65,6 @@ func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig) error {
 	}
 	// 先按业务流量选分支，再在该分支内按导入 DNS 次序选解析器。
 	// DNS 上游的 transport/detour 不能用来推断业务连接应直连还是代理。
-	managedCount := len(c.Route.Rules)
-	if p := b.settings.ImportedPolicy; p != nil {
-		managedCount -= len(p.Rules)
-	}
 	for i, r := range c.Route.Rules {
 		match, ok := b.dnsMatch(r)
 		if !ok {
@@ -86,7 +82,7 @@ func (b *ConfigBuilder) configureDNSBypass(c *SingBoxConfig) error {
 		if out == "" && kind != "reject" {
 			continue
 		}
-		if i >= managedCount {
+		if i >= importedStart && i < importedEnd {
 			rules = append(rules, importedDNSActions(match, kind, imported)...)
 		} else {
 			rules = append(rules, dnsActions(match, kind, "dns_direct")...)

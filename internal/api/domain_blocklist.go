@@ -162,7 +162,7 @@ func (s *Server) saveDomainBlocklist(c *gin.Context, rule *storage.Rule, rules [
 	} else {
 		priority := 0
 		for _, r := range rules {
-			if r.Priority <= priority {
+			if r.Placement != storage.RulePlacementTail && r.Priority <= priority {
 				if r.Priority == math.MinInt {
 					c.JSON(409, gin.H{"error": "现有规则优先级已达下限，请先调整优先级"})
 					return

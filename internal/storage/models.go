@@ -84,6 +84,9 @@ type URLTestConfig struct {
 	Tolerance int    `json:"tolerance"`
 }
 
+// RulePlacementTail places a managed rule after imported rules, before route.final.
+const RulePlacementTail = "tail"
+
 // Rule 自定义规则
 type Rule struct {
 	SourceCIDRs  []string `json:"source_cidrs,omitempty"`
@@ -98,7 +101,8 @@ type Rule struct {
 	Values       []string `json:"values"`    // 规则值列表
 	Outbound     string   `json:"outbound"`  // 目标出站
 	Enabled      bool     `json:"enabled"`
-	Priority     int      `json:"priority"` // 优先级 (越小越优先)
+	Priority     int      `json:"priority"`            // 优先级 (越小越优先)
+	Placement    string   `json:"placement,omitempty"` // 空值为预设之前；tail 按存储顺序匹配
 }
 
 // RuleGroup 预设规则组

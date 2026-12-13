@@ -271,9 +271,12 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 		config.Experimental = b.buildExperimental()
 	}
 
+	importedStart := len(config.Route.Rules)
 	if err := b.applyImported(config); err != nil {
 		return nil, err
 	}
+	importedEnd := len(config.Route.Rules)
+	config.Route.Rules = b.appendManagedRules(config.Route.Rules, true)
 	config.DNS = b.buildDNS(config.Outbounds)
 	if err := b.applyImportedDNS(config.DNS); err != nil {
 		return nil, err
@@ -285,7 +288,7 @@ func (b *ConfigBuilder) Build() (*SingBoxConfig, error) {
 		return nil, err
 	}
 	if b.dnsBypass() {
-		if err := b.configureDNSBypass(config); err != nil {
+		if err := b.configureDNSBypass(config, importedStart, importedEnd); err != nil {
 			return nil, err
 		}
 	}
@@ -1009,66 +1012,7 @@ func (b *ConfigBuilder) buildRoute() *RouteConfig {
 		}
 	}
 
-	// 按优先级排序自定义规则
-	sortedRules := make([]storage.Rule, len(b.rules))
-	copy(sortedRules, b.rules)
-	sort.SliceStable(sortedRules, func(i, j int) bool {
-		return sortedRules[i].Priority < sortedRules[j].Priority
-	})
-
-	// 添加自定义规则
-	for _, rule := range sortedRules {
-		if !rule.Enabled {
-			continue
-		}
-
-		routeRule := ruleMatch(rule)
-		routeRule["outbound"] = rule.Outbound
-
-		switch rule.RuleType {
-		case "port_range":
-			routeRule["port_range"] = rule.Values
-		case "process_name":
-			routeRule["process_name"] = rule.Values
-		case "domain_suffix":
-			routeRule["domain_suffix"] = rule.Values
-		case "domain_keyword":
-			routeRule["domain_keyword"] = rule.Values
-		case "domain":
-			routeRule["domain"] = rule.Values
-		case "ip_cidr":
-			routeRule["ip_cidr"] = rule.Values
-		case storage.CustomRuleSetType:
-			routeRule["rule_set"] = rule.Values
-		case "port":
-			// 将端口字符串转换为整数
-			var ports []uint16
-			for _, v := range rule.Values {
-				if port, err := strconv.ParseUint(v, 10, 16); err == nil {
-					ports = append(ports, uint16(port))
-				}
-			}
-			if len(ports) == 1 {
-				routeRule["port"] = ports[0]
-			} else if len(ports) > 1 {
-				routeRule["port"] = ports
-			}
-		case "geosite":
-			var tags []string
-			for _, v := range rule.Values {
-				tags = append(tags, fmt.Sprintf("geosite-%s", v))
-			}
-			routeRule["rule_set"] = tags
-		case "geoip":
-			var tags []string
-			for _, v := range rule.Values {
-				tags = append(tags, fmt.Sprintf("geoip-%s", v))
-			}
-			routeRule["rule_set"] = tags
-		}
-
-		rules = append(rules, routeRule)
-	}
+	rules = b.appendManagedRules(rules, false)
 
 	// 添加规则组的路由规则
 	for _, rg := range b.ruleGroups {
@@ -1108,6 +1052,48 @@ func (b *ConfigBuilder) buildRoute() *RouteConfig {
 	route.Rules = rules
 
 	return route
+}
+
+func (b *ConfigBuilder) appendManagedRules(rules []RouteRule, tail bool) []RouteRule {
+	var ordered []storage.Rule
+	for _, rule := range b.rules {
+		if rule.Enabled && (rule.Placement == storage.RulePlacementTail) == tail {
+			ordered = append(ordered, rule)
+		}
+	}
+	if !tail {
+		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Priority < ordered[j].Priority })
+	}
+	for _, rule := range ordered {
+		routeRule := ruleMatch(rule)
+		routeRule["outbound"] = rule.Outbound
+		switch rule.RuleType {
+		case "port_range", "process_name", "domain_suffix", "domain_keyword", "domain", "ip_cidr":
+			routeRule[rule.RuleType] = rule.Values
+		case storage.CustomRuleSetType:
+			routeRule["rule_set"] = rule.Values
+		case "port":
+			var ports []uint16
+			for _, v := range rule.Values {
+				if port, err := strconv.ParseUint(v, 10, 16); err == nil {
+					ports = append(ports, uint16(port))
+				}
+			}
+			if len(ports) == 1 {
+				routeRule["port"] = ports[0]
+			} else if len(ports) > 1 {
+				routeRule["port"] = ports
+			}
+		case "geosite", "geoip":
+			var tags []string
+			for _, v := range rule.Values {
+				tags = append(tags, rule.RuleType+"-"+v)
+			}
+			routeRule["rule_set"] = tags
+		}
+		rules = append(rules, routeRule)
+	}
+	return rules
 }
 
 // buildExperimental 构建实验性配置
