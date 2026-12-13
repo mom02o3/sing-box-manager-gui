@@ -29,7 +29,7 @@ func (t *desktopTheme) SetMode(mode mygo.ThemeSource) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := writeDesktopTheme(t.path, mode); err != nil {
+	if err := writeDesktopFile(t.path, string(mode)); err != nil {
 		log.Printf("保存桌面主题失败: %v", err)
 		return errors.New("保存桌面主题失败")
 	}
@@ -56,13 +56,14 @@ func readDesktopTheme(path string) mygo.ThemeSource {
 	return mygo.ThemeSystem
 }
 
-func writeDesktopTheme(path string, mode mygo.ThemeSource) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".theme-*")
+// writeDesktopFile 原子地写入桌面偏好文件（主题、窗口关闭方式）。
+func writeDesktopFile(path, value string) error {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, err = file.WriteString(string(mode) + "\n")
+	_, err = file.WriteString(value + "\n")
 	if err == nil {
 		err = file.Sync()
 	}
@@ -72,11 +73,16 @@ func writeDesktopTheme(path string, mode mygo.ThemeSource) error {
 	return os.Rename(file.Name(), path)
 }
 
-func desktopThemePreload(origin string) string {
+// desktopPreload 只向内置面板的来源暴露桌面绑定。
+func desktopPreload(origin string) string {
 	return fmt.Sprintf(`if (location.origin === %q) {
 		window.sbmDesktopTheme = {
 			getMode: () => window.mygo.call('DesktopTheme.GetMode'),
 			setMode: (mode) => window.mygo.call('DesktopTheme.SetMode', mode)
+		};
+		window.sbmDesktopWindow = {
+			getCloseAction: () => window.mygo.call('DesktopWindow.GetCloseAction'),
+			setCloseAction: (action) => window.mygo.call('DesktopWindow.SetCloseAction', action)
 		};
 	}`, origin)
 }

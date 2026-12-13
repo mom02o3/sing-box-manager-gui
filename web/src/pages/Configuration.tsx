@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import { Button } from '@nextui-org/react';
+import { registerUnsavedChanges } from '../utils/unsavedChanges';
 import { isAxiosError } from 'axios';
 import { Link } from 'react-router-dom';
 import { configApi, errorMessage, gatewayApi, kernelApi } from '../api';
@@ -79,21 +80,50 @@ export default function Configuration() {
     if (value !== null) setPatchError('');
   };
 
-  const savePatch = async (draft: string) => {
-    if (!patchInput || patchConflict) return;
+  // closing 表示桌面应用关闭窗口前的保存：窗口随后就要关闭，不等候选配置预览刷新；
+  // 补丁编辑区可能是折叠的，失败时另用提示告诉用户原因。
+  const savePatch = async (draft: string, closing = false): Promise<boolean> => {
+    if (!patchInput || patchConflict) return false;
     setBusy('patch'); setPatchError('');
+    let saved = false;
     try {
       const response = await configApi.savePatch(draft, patchInput.revision);
       setPatch(response.data.data);
       setPatchInput(null);
-      await refresh();
+      saved = true;
+      if (!closing) await refresh();
     } catch (cause) {
       if (isAxiosError(cause) && cause.response?.status === 409) await refresh();
-      setPatchError(errorMessage(cause, '保存补丁草案失败'));
+      const message = errorMessage(cause, '保存补丁草案失败');
+      setPatchError(message);
+      if (closing) toast.error(message);
     } finally {
       setBusy('');
     }
+    if (saved && closing) void refresh();
+    return saved;
   };
+  // 桌面应用关闭窗口时，用户可以在对话框中直接保存补丁草案；校验与“保存并预览”一致。
+  const savePatchBeforeClose = useEffectEvent(async () => {
+    if (busy || patchConflict) {
+      toast.info('补丁草案正在处理或存在版本冲突，请在配置审阅页处理后再关闭窗口');
+      return false;
+    }
+    const draft = patchText.trim();
+    let valid = false;
+    try { valid = Array.isArray(JSON.parse(draft || '[]')); } catch { /* 下面统一提示 */ }
+    if (!valid) {
+      const message = '补丁草案必须是有效的 JSON 操作数组，修正后再保存';
+      setPatchError(message);
+      toast.error(message);
+      return false;
+    }
+    return savePatch(draft, true);
+  });
+  useEffect(() => {
+    if (!patchDirty) return;
+    return registerUnsavedChanges({ summary: '配置审阅：高级配置补丁草案', save: () => savePatchBeforeClose() });
+  }, [patchDirty]);
 
   const check = async () => {
     setBusy('check'); setError(''); setCheckedRevision(''); setCheckResult('');

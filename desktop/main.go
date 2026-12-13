@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/egoist/mygo"
 )
@@ -26,6 +25,8 @@ func main() {
 func run() error {
 	theme := &desktopTheme{}
 	mygo.BindAs("DesktopTheme", theme)
+	windowPrefs := &desktopWindow{}
+	mygo.BindAs("DesktopWindow", windowPrefs)
 	if os.Getenv("MYGO_GENERATE") != "" {
 		return mygo.App.Run()
 	}
@@ -35,17 +36,16 @@ func run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	mygo.App.OnSecondInstance(func([]string, string) {
-		for _, window := range mygo.Windows() {
-			showPanel(window)
-		}
-	})
+	panel := newDesktopPanel(windowPrefs)
+	mygo.App.OnSecondInstance(func([]string, string) { panel.open("") })
 
 	path, err := desktopDataDir(*dataDir)
 	var manager *managerProcess
 	if err == nil {
 		theme.path = filepath.Join(path, "theme")
 		mygo.Theme.SetSource(readDesktopTheme(theme.path))
+		windowPrefs.path = filepath.Join(path, "close-action")
+		windowPrefs.action = readDesktopCloseAction(windowPrefs.path)
 		manager, err = startManager(path)
 	}
 	if manager != nil {
@@ -57,15 +57,12 @@ func run() error {
 				showStartupError(err)
 				return
 			}
-			panel, ready, err := manager.waitReady()
+			origin, ready, err := manager.waitReady()
 			if err != nil {
 				showStartupError(err)
 				return
 			}
-			if err := mygo.Cookies.Set(mygo.Cookie{
-				Name: desktopSessionCookie, Value: ready.Session, Domain: panel.Hostname(),
-				HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
-			}); err != nil {
+			if err := setDesktopSessionCookie(origin, ready.Session); err != nil {
 				showStartupError(err)
 				return
 			}
@@ -73,10 +70,15 @@ func run() error {
 			if ready.TunNeedsAuthorization {
 				initialPath = "/settings"
 			}
-			openPanel(panel, ready.Session, initialPath)
+			mygo.RunOnMain(func() { panel.start(origin, ready.Session, initialPath) })
 		}()
 	})
-	mygo.App.OnWindowAllClosed(mygo.App.Quit)
+	// 托盘可用时，面板关闭后应用继续在托盘运行；没有托盘就没有其他入口，直接退出。
+	mygo.App.OnWindowAllClosed(func() {
+		if !panel.tray {
+			mygo.App.Quit()
+		}
+	})
 	return mygo.App.Run()
 }
 
@@ -91,79 +93,17 @@ func desktopDataDir(override string) (string, error) {
 	return filepath.Join(base, desktopDataFolder), nil
 }
 
+func setDesktopSessionCookie(origin url.URL, token string) error {
+	return mygo.Cookies.Set(mygo.Cookie{
+		Name: desktopSessionCookie, Value: token, Domain: origin.Hostname(),
+		HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
+	})
+}
+
 func showStartupError(err error) {
 	log.Print(err)
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
 		Title: appName, Type: mygo.MessageError, Message: "桌面管理器启动失败", Detail: err.Error(),
 	})
 	mygo.App.Quit()
-}
-
-func openPanel(panel url.URL, token, initialPath string) {
-	window := mygo.NewWindow(mygo.WindowOptions{
-		Title:           appName,
-		Width:           1200,
-		Height:          800,
-		MinWidth:        600,
-		MinHeight:       480,
-		BackgroundColor: "light-dark(#f8fafc, #070709)",
-		Page: mygo.PageOptions{
-			TrustedOrigins: []string{panel.String()},
-			PreloadScript:  desktopThemePreload(panel.String()),
-		},
-	})
-	page := window.Page()
-	page.OnPageTitleUpdated(func(event *mygo.TitleEvent) {
-		event.PreventDefault()
-	})
-	loadPanel := func() {
-		target := panel
-		target.Path = initialPath
-		if err := page.LoadURL(target.String()); err != nil {
-			log.Print(err)
-			mygo.App.Quit()
-		}
-	}
-	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
-		// 现有日志和 CSV 导出使用同源的 blob URL。
-		rawURL, isBlob := strings.CutPrefix(event.URL, "blob:")
-		target, err := url.Parse(rawURL)
-		if err == nil && target.Scheme == panel.Scheme && target.Host == panel.Host {
-			return
-		}
-		event.PreventDefault()
-		if err == nil && !isBlob && event.UserInitiated && (target.Scheme == "http" || target.Scheme == "https") {
-			go mygo.Shell.OpenExternal(event.URL)
-		}
-	})
-	page.OnDidFailLoad(func(failure *mygo.LoadError) {
-		log.Print(failure)
-		go func() {
-			result, err := mygo.Dialog.Message(mygo.MessageOptions{
-				Parent:       window,
-				Type:         mygo.MessageError,
-				Title:        appName,
-				Message:      "无法打开本机 sbm 面板",
-				Detail:       "无法连接内置管理器，请重试或重新打开桌面应用。",
-				Buttons:      []string{"重试", "关闭"},
-				CancelButton: 1,
-			})
-			if err == nil && result.Button == 0 {
-				loadPanel()
-				return
-			}
-			mygo.App.Quit()
-		}()
-	})
-	if err := installTray(window, panel, token); err != nil {
-		log.Printf("无法启用系统托盘: %v", err)
-	}
-	loadPanel()
-}
-
-func showPanel(window *mygo.Window) {
-	if window.IsMinimized() {
-		window.Restore()
-	}
-	window.Show()
 }

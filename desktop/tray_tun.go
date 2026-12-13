@@ -79,16 +79,20 @@ func requestDesktopControl(ctx context.Context, client *http.Client, panel url.U
 	return nil
 }
 
+// notifyDesktopTunChanged 让打开的设置页同步托盘的切换；面板关闭时下次打开会重新读取。
 func notifyDesktopTunChanged(ctx context.Context, window *mygo.Window, enabled bool) {
+	if window == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_, _ = window.Page().EvalContext(ctx, fmt.Sprintf(
 		`window.dispatchEvent(new CustomEvent('sbm:desktop-tun-changed', {detail: %t}))`, enabled))
 }
 
-func showTunError(window *mygo.Window, err error) {
-	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: window, Title: appName, Type: mygo.MessageWarning,
+func tunErrorMessage(err error) mygo.MessageOptions {
+	return mygo.MessageOptions{
+		Title: appName, Type: mygo.MessageWarning,
 		Message: "切换 TUN 模式失败", Detail: err.Error(),
-	})
+	}
 }

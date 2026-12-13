@@ -1,6 +1,6 @@
 import { errorMessage } from '../api';
 import { useDesktopMode } from '../store/desktopMode';
-import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, useRef } from 'react';
 import {
   Input,
   Button,
@@ -44,12 +44,14 @@ import { daemonApi, kernelApi, settingsApi } from '../api';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import PanelPreferences from '../components/PanelPreferences';
+import DesktopWindowPreference from '../components/DesktopWindowPreference';
 import PasswordSettings from '../components/PasswordSettings';
 import UpdatePanel from '../components/UpdatePanel';
 import SettingsBackup from '../components/SettingsBackup';
 import { copyText } from '../utils/clipboard';
 import { Link } from 'react-router-dom';
 import { changedSettingKeys } from '../utils/settingsDirty';
+import { registerUnsavedChanges } from '../utils/unsavedChanges';
 
 function randomSecret() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) =>
@@ -378,28 +380,43 @@ export default function Settings() {
     toast.success('已生成新密钥，请保存设置');
   };
 
-  const handleSave = async () => {
-    if (formData && !tunControlsBusy) {
-      setSaving(true);
-      try {
-        await updateSettings({
-          ...formData,
-          tun_enabled: formData.tun_enabled && (desktop || kernelInfo?.tun?.available === true),
-          // jail 只在 Linux 桌面可用：确认不可用时按关闭提交；能力探测失败时保持原值，
-          // 避免一次无关的保存把已开启的 jail 关掉（后端守卫仍会在不可用模式强制为 false）。
-          jail_netns: jailInfo === null
-            ? !!formData.jail_netns
-            : (desktop && jailInfo.available === true ? !!formData.jail_netns : false),
-        });
-        if (desktop) void fetchJailInfo();
-        toast.success('设置已持久化保存');
-      } catch (error) {
-        toast.error(errorMessage(error, '保存设置失败'));
-      } finally {
-        setSaving(false);
-      }
+  // 返回是否已保存，供桌面应用关闭窗口前的“保存”选项判断能否关闭。
+  const handleSave = async (): Promise<boolean> => {
+    if (!formData || tunControlsBusy) return false;
+    setSaving(true);
+    try {
+      await updateSettings({
+        ...formData,
+        tun_enabled: formData.tun_enabled && (desktop || kernelInfo?.tun?.available === true),
+        // jail 只在 Linux 桌面可用：确认不可用时按关闭提交；能力探测失败时保持原值，
+        // 避免一次无关的保存把已开启的 jail 关掉（后端守卫仍会在不可用模式强制为 false）。
+        jail_netns: jailInfo === null
+          ? !!formData.jail_netns
+          : (desktop && jailInfo.available === true ? !!formData.jail_netns : false),
+      });
+      if (desktop) void fetchJailInfo();
+      toast.success('设置已持久化保存');
+      return true;
+    } catch (error) {
+      toast.error(errorMessage(error, '保存设置失败'));
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
+
+  // 桌面应用关闭窗口时，用户可以在对话框中直接保存这些修改。
+  const saveBeforeClose = useEffectEvent(async () => {
+    if (tunControlsBusy) {
+      toast.info('正在保存设置或等待系统授权，完成后再关闭窗口');
+      return false;
+    }
+    return handleSave();
+  });
+  useEffect(() => {
+    if (!isDirty) return;
+    return registerUnsavedChanges({ summary: `系统设置：${changeSummary}`, save: () => saveBeforeClose() });
+  }, [isDirty, changeSummary]);
 
   const handleTunAuthorization = async () => {
     if (tunControlsBusy) return;
@@ -595,6 +612,8 @@ export default function Settings() {
       </div>
 
       <PanelPreferences />
+
+      {desktop && <DesktopWindowPreference />}
 
       <SettingsBackup pending={backupPendingApply} unsaved={isDirty}
         applyPath={settings?.deployment_role === 'gateway' ? '/gateway' : '/configuration'} onSaved={fetchSettings} />

@@ -21,21 +21,20 @@ import (
 //go:embed resources/icon.png
 var trayIcon []byte
 
-func installTray(window *mygo.Window, panel url.URL, token string) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	menu := newTrayMenu(ctx, window, panel, token)
+// installTray 在主线程调用。托盘的点击、菜单和 Dock 图标都通过 p.open 打开面板，
+// 面板已关闭时会重新创建。
+func installTray(p *desktopPanel) error {
+	menu := newTrayMenu(p)
 	options := mygo.TrayOptions{ID: "sbm-gui", Icon: trayIcon, ToolTip: appName}
 	// Linux panels render the StatusNotifierItem menu themselves.
 	if runtime.GOOS == "linux" {
 		options.Menu = menu
 	}
 	tray, err := mygo.NewTray(options)
-	installWindowCloseHandler(ctx, window, err == nil)
 	if err != nil {
-		cancel()
 		return err
 	}
-	tray.OnClick(func() { showPanel(window) })
+	tray.OnClick(func() { p.open("") })
 	if runtime.GOOS != "linux" {
 		tray.OnRightClick(func() {
 			tray.SetMenu(menu)
@@ -45,58 +44,10 @@ func installTray(window *mygo.Window, panel url.URL, token string) error {
 	}
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible {
-			showPanel(window)
+			p.open("")
 		}
 	})
-	mygo.App.OnQuit(cancel)
 	return nil
-}
-
-func installWindowCloseHandler(ctx context.Context, window *mygo.Window, trayCreated bool) {
-	var quitting, closePending bool // MyGo calls these listeners on the main thread.
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
-	mygo.App.OnQuitCanceled(func() { quitting = false })
-	window.OnClose(func(event *mygo.CloseEvent) {
-		if quitting {
-			return
-		}
-		event.PreventDefault()
-		if trayCreated && runtime.GOOS != "linux" {
-			window.Hide()
-			return
-		}
-		if closePending {
-			return
-		}
-		closePending = true
-		go func() {
-			available := trayCreated && linuxTrayHostAvailable(ctx)
-			mygo.RunOnMain(func() {
-				defer func() { closePending = false }()
-				if quitting || window.IsDestroyed() {
-					return
-				}
-				if available {
-					window.Hide()
-					return
-				}
-				if confirmQuitWithoutTray(window) && !quitting && !window.IsDestroyed() {
-					mygo.App.Quit()
-				}
-			})
-		}()
-	})
-}
-
-func confirmQuitWithoutTray(window *mygo.Window) bool {
-	const quitButton = 1
-	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: window, Type: mygo.MessageWarning, Title: "确认退出",
-		Message: "系统托盘不可用，要退出应用吗？",
-		Detail:  "退出后会停止代理内核和管理器。",
-		Buttons: []string{"取消", "退出应用"}, DefaultButton: 0, CancelButton: 0,
-	})
-	return err == nil && result.Button == quitButton
 }
 
 // Creating a Linux tray item can succeed even when no panel displays it.
@@ -117,14 +68,10 @@ func linuxTrayHostAvailable(ctx context.Context) bool {
 	return err == nil && host
 }
 
-func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token string) *mygo.Menu {
+func newTrayMenu(p *desktopPanel) *mygo.Menu {
+	ctx, panel, token := p.ctx, p.origin, p.token
 	open := func(path string) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) {
-			showPanel(window)
-			if path != "" {
-				go openPanelRoute(ctx, window, panel, path)
-			}
-		}
+		return func(*mygo.MenuItem, *mygo.Window) { p.open(path) }
 	}
 	items := []*mygo.MenuItem{
 		{ID: "open", Label: "打开面板", Click: open("")},
@@ -167,10 +114,9 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 				err := requestCoreAction(ctx, client, panel, token, action.id)
 				mygo.RunOnMain(func() {
 					setBusy(false)
-					if err != nil && ctx.Err() == nil && !window.IsDestroyed() {
-						showPanel(window)
-						go mygo.Dialog.Message(mygo.MessageOptions{
-							Parent: window, Type: mygo.MessageError, Title: appName,
+					if err != nil && ctx.Err() == nil {
+						p.showError(mygo.MessageOptions{
+							Type: mygo.MessageError, Title: appName,
 							Message: action.label + "失败", Detail: err.Error(),
 						})
 					}
@@ -190,7 +136,7 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 			go func() {
 				result, err := requestDesktopTun(ctx, panel, token, &enabled)
 				if err == nil {
-					notifyDesktopTunChanged(ctx, window, result.Enabled)
+					notifyDesktopTunChanged(ctx, p.currentWindow(), result.Enabled)
 				}
 				mygo.RunOnMain(func() {
 					setBusy(false)
@@ -199,9 +145,8 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 						return
 					}
 					item.SetChecked(!enabled)
-					if ctx.Err() == nil && !window.IsDestroyed() {
-						showPanel(window)
-						go showTunError(window, err)
+					if ctx.Err() == nil {
+						p.showError(tunErrorMessage(err))
 					}
 				})
 			}()
@@ -236,10 +181,9 @@ func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token 
 						return
 					}
 					item.SetChecked(!enabled)
-					if ctx.Err() == nil && !window.IsDestroyed() {
-						showPanel(window)
-						go mygo.Dialog.Message(mygo.MessageOptions{
-							Parent: window, Title: appName, Type: mygo.MessageWarning,
+					if ctx.Err() == nil {
+						p.showError(mygo.MessageOptions{
+							Title: appName, Type: mygo.MessageWarning,
 							Message: "切换系统代理失败", Detail: err.Error(),
 						})
 					}
