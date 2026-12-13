@@ -199,7 +199,7 @@ export default function Layout({ children }: LayoutProps) {
               }`}
             >
               <Boxes className="size-4 text-[#ff5722]" />
-              <span className="font-sans font-medium text-sm">jail 应用管理</span>
+              <span className="font-sans font-medium text-sm">Jail 应用管理</span>
             </Link>
           </div>
         )}
