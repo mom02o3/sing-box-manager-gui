@@ -145,6 +145,7 @@ jail-run -- /usr/lib/chatgpt/ChatGPT --ozone-platform=wayland
 |---|---|---|---|
 | 补丁生效 | `cat /run/user/1000/sbm-jail.pid` | 一个存活的 PID | 通过 |
 | 命名空间内的网卡 | `jail-run -- ip -br link` | 只有 `lo` 和 `tun0` | 通过 |
+| 回环 | `jail-run -- ip -br addr` | `lo UNKNOWN 127.0.0.1/8 ::1/128`;`bind`/`connect` 127.0.0.1 与 ::1 成功,`localhost` 解析为 127.0.0.1 | 通过 |
 | 身份 | `jail-run -- id -u` | `1000` | 通过 |
 | resolv.conf | `jail-run -- cat /etc/resolv.conf` | `nameserver 172.20.0.2` | 通过 |
 | DNS 劫持(UDP) | `jail-run -- dig @8.8.8.8 chatgpt.com +short` | `198.18.x.x` | 通过 |
@@ -161,6 +162,7 @@ jail-run -- /usr/lib/chatgpt/ChatGPT --ozone-platform=wayland
 | 现象 | 说明 |
 |---|---|
 | sbm 每次应用配置都会重建命名空间 | sing-box 重启后旧持有进程退出,新命名空间是新的。已在 jail 里运行的应用只剩 `lo`,没有路由,会断网,需要重新用 `jail-run` 启动。实测过 SIGTERM 重启,以及 `kill -9` 后持有进程随之退出 |
+| jail 里的 `lo` 由 `jail-run` 启用 | 新建的网络命名空间里 `lo` 是 DOWN 且没有地址,sing-box 创建 `tun0` 时也不会启用它。`jail-run` 在进入命名空间后、丢掉 root 身份前把 `lo` 置 UP,内核自动配上 `127.0.0.1/8` 和 `::1`。这是 jail 自己的回环,与宿主的 `127.0.0.1` 互不相通,宿主上的 sing-box 控制接口和 mixed 入站在 jail 内仍不可达。应用不经 `jail-run` 启动时没有这个保证 |
 | 不泄漏的代价是断网 | sing-box 停止后命名空间没有路由。在独立实例上实测:停止 sing-box 后 `curl` 返回 `http=000` |
 | pid 文件在 sing-box 停止后仍然存在 | 内容是已不存在的 PID。`jail-run` 会检查进程是否存活,报 `holder ... is gone` |
 | sing-box 启动较慢 | 独立实例实测约 6.5 秒,期间在下载规则集。`tun0` 未就绪时 `jail-run` 报 `tun0 is not up` |

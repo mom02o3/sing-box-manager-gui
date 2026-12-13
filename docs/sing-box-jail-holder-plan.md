@@ -256,7 +256,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 | 不加 nsenter 前缀 | 失败:`set netns ... operation not permitted` |
 | sbm 的进程识别能否接受 nsenter 包装的 sing-box | 可接受:`exe` 是真实 sing-box 路径,`cwd` 是工作目录,`cmdline` 是真实参数,属主是用户,能收到 SIGTERM |
 | 宿主与局域网应用不受影响 | sing-box 的 netns 仍是宿主;mixed 入站在宿主网络监听,宿主应用经它访问正常;宿主无 tun0、无 2022/900x 策略规则;宿主 `172.20` 路由是 docker 网桥,与 jail 的 `/30` 无关 |
-| 命名空间引用计数 | 杀掉持有者后,里面的应用仍在同一 netns,`lo` 仍 UP,说明命名空间不会立即销毁 |
+| 命名空间引用计数 | 杀掉持有者后,里面的应用仍在同一 netns,说明命名空间不会立即销毁(此项原记录写着"`lo` 仍 UP",后在运行实例上复测发现 `lo` 实际是 DOWN 且无地址,已改由 `jail-run` 启用) |
 | 看门狗 | 父进程被 `kill -9` 后约 0.3 秒退出 |
 | `nsenter -t <holder> -U --preserve-credentials` 进入 root 映射持有者 | 通过:进入后 `uid=0`、`CapEff=000001ffffffffff`,宿主 netns 不变(sing-box 启动路径的依据) |
 | `nsenter -t <holder> -U`(默认) | 失败:`setgroups 失败: 不允许的操作`(非特权 userns 的 setgroups=deny) |
@@ -286,7 +286,7 @@ jail-run [--wait[=DURATION]] [-n] [--] COMMAND [ARGS...]
 | `internal/api/config_patch_policy.go` | 仅 `jailAvailable` 且开关开启时,补丁里出现 `network_namespaces` 或同名 tun 入站就拒绝,提示改用开关;其他模式不加新规则 |
 | `internal/api/desktop_jail.go`(新增) | `GET /api/desktop/jail`(仅桌面注册,与 `/api/desktop/tun` 同类):返回 `{available, enabled, reason}`;前端不依赖共享 settings 接口里的字段 |
 | `web/src/pages/Settings.tsx` | 用 `useDesktopMode()` 叠加 `GET /api/desktop/jail` 的 `available` 渲染开关与说明;服务模式不请求该接口 |
-| `cmd/jail-run/jailrun.c`(新增) | 单线程 C:参数解析、pid 文件解析与 `version` 校验、持有者校验(属主不符与"已消失"分开报)、读 `/proc/<holder>/net/dev` 查 `tun0`、`--wait` 轮询、`setns`(userns→netns)→`setresuid(0)`→`unshare(CLONE_NEWNS)` + `MS_REC|MS_PRIVATE` + bind mount `/etc/resolv.conf`→`unshare(CLONE_NEWUSER)` 写 `setgroups=deny`/`uid_map`/`gid_map` 映射回真实 uid→`setresuid`/`setresgid`→`execvp`;任何失败都以 125 退出,绝不降级到宿主命名空间执行 |
+| `cmd/jail-run/jailrun.c`(新增) | 单线程 C:参数解析、pid 文件解析与 `version` 校验、持有者校验(属主不符与"已消失"分开报)、读 `/proc/<holder>/net/dev` 查 `tun0`、`--wait` 轮询、`setns`(userns→netns)→`setresuid(0)`→启用 jail 内 `lo`(`SIOCSIFFLAGS` 加 `IFF_UP`)→`unshare(CLONE_NEWNS)` + `MS_REC|MS_PRIVATE` + bind mount `/etc/resolv.conf`→`unshare(CLONE_NEWUSER)` 写 `setgroups=deny`/`uid_map`/`gid_map` 映射回真实 uid→`setresuid`/`setresgid`→`execvp`;任何失败都以 125 退出,绝不降级到宿主命名空间执行 |
 | `internal/daemon/jailrun_linux.go`(新增) | `InstallJailRun(version)`(源定位、安装到当前用户的 `~/.local/bin`、原子写入、标记文件含 version/sha256、备份)、`JailRunTarget()`、`ValidateJailRun()`(校验源文件存在且可执行;实现无外部依赖) |
 | `internal/daemon/jailrun_other.go`(新增) | 非 Linux 返回"不支持" |
 | `desktop/cmd/stage/main.go` | linux 目标额外用 C 工具链编译 `cmd/jail-run/jailrun.c` 到 `desktop/resources/<os>-<arch>/jail-run`(amd64/arm64 交叉编译,建议静态链接);非 Linux 目标不构建 |

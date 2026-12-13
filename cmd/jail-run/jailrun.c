@@ -15,13 +15,16 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <net/if.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -545,7 +548,8 @@ static void print_plan(const struct pidinfo *info, const char *dns, char *const 
     printf("%s: 解析器 nameserver %s(options timeout:3 attempts:2),只在本次挂载命名空间里替换 /etc/resolv.conf\n",
            program, dns);
     printf("%s: 1) setns(/proc/%ld/ns/user) 后 setresgid(0)/setresuid(0)\n", program, info->holder_pid);
-    printf("%s: 2) setns(/proc/%ld/ns/net) 进入 jail 网络命名空间\n", program, info->holder_pid);
+    printf("%s: 2) setns(/proc/%ld/ns/net) 进入 jail 网络命名空间,并启用 lo(127.0.0.1、::1)\n", program,
+           info->holder_pid);
     printf("%s: 3) unshare(CLONE_NEWNS) + MS_REC|MS_PRIVATE + bind mount /etc/resolv.conf\n", program);
     printf("%s: 4) unshare(CLONE_NEWUSER),写 setgroups=deny、uid_map/gid_map 映射回真实 uid/gid\n", program);
     printf("%s: 5) exec:", program);
@@ -567,6 +571,25 @@ static void make_resolv(char *path, size_t size, const char *dns) {
         unlink(path);
         errno = saved;
         die_errno("无法写入临时 resolv.conf");
+    }
+    close(fd);
+}
+
+// 新建的网络命名空间里 lo 是 DOWN 且没有地址;置 UP 后内核自动配上 127.0.0.1/8 和 ::1。
+// 依赖本机回环的应用(Electron/Chromium IPC、本地 WebSocket、localhost)否则会 bind/connect 失败。
+// 幂等:已经是 UP 时不重复设置;并发的多个 jail-run 同时设置也没有副作用。
+// 必须在 setns 进入网络命名空间之后(socket 属于创建时所在的命名空间),
+// 且在丢掉 root 身份之前(需要 CAP_NET_ADMIN)调用。
+static void bring_up_loopback(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) die_errno("创建 socket 以启用 lo");
+    struct ifreq ifr;
+    memset(&ifr, 0, sizeof ifr);
+    snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "lo");
+    if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) die_errno("读取 lo 标志");
+    if (!(ifr.ifr_flags & IFF_UP)) {
+        ifr.ifr_flags |= IFF_UP;
+        if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0) die_errno("启用 lo");
     }
     close(fd);
 }
@@ -596,6 +619,9 @@ static void enter_and_exec(const struct pidinfo *info, const char *resolv, char 
     if (fd < 0) die_errno(path);
     if (setns(fd, CLONE_NEWNET) < 0) die_errno("setns 网络命名空间");
     close(fd);
+
+    // 2.5) 启用 jail 内的 lo(只在 jail 自己的命名空间里,不影响宿主回环)。
+    bring_up_loopback();
 
     // 3) 私有挂载命名空间里替换 /etc/resolv.conf,宿主文件不受影响。
     if (unshare(CLONE_NEWNS) < 0) die_errno("unshare 挂载命名空间");
