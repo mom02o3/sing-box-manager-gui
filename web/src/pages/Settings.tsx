@@ -1,3 +1,4 @@
+import useUnsavedChanges, { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { errorMessage } from '../api';
 import { useDesktopMode } from '../store/desktopMode';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
@@ -241,16 +242,8 @@ export default function Settings() {
     toast.info('已放弃未保存的修改');
   };
 
-  // 有未保存修改时关闭页面/窗口会直接丢失编辑，交给浏览器拦截确认。
-  useEffect(() => {
-    if (!isDirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isDirty]);
+  useUnsavedChanges(isDirty, saving || requestingTunAuthorization, true);
+  useDraftCloseGuard(isHostModalOpen, [hostFormData, ipsText]);
 
   const fetchSystemHosts = async () => {
     try {

@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useEffect, useState } from 'react';
 import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner, Switch, Textarea } from '@nextui-org/react';
 import { domainBlocklistApi, blocklistSaveMessage } from '../api/domainBlocklist';
@@ -13,6 +14,7 @@ export default function DomainBlocklistEditor({ isOpen, onClose, onSaved }: { is
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
+  useUnsavedChanges(isOpen && !!data && (domains !== (data.rule?.values ?? []).join('\n') || enabled !== (data.rule?.enabled ?? true)), isOpen && saving);
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();

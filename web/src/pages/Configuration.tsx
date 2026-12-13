@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@nextui-org/react';
 import { isAxiosError } from 'axios';
@@ -38,6 +39,7 @@ export default function Configuration() {
   const patchDraft = patch?.draft || '[]';
   const patchText = patchInput?.text ?? patchDraft;
   const patchDirty = patchText !== patchDraft;
+  useUnsavedChanges(patchDirty, busy !== '' && busy !== 'preview');
   const patchConflict = patchDirty && patchInput?.revision !== patch?.revision;
   const patchPending = patch?.pending ?? false;
   const patchPreview = diff?.patch_revision && diff.patch_revision === patch?.revision ? diff : null;

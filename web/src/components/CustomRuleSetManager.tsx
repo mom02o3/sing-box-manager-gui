@@ -1,3 +1,4 @@
+import { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { useRef, useState } from 'react';
 import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Radio, RadioGroup, Spinner, Textarea } from '@nextui-org/react';
 import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
@@ -46,6 +47,7 @@ export default function CustomRuleSetManager({ sets, loadError, onReload, onUpda
   const [deleting, setDeleting] = useState<CustomRuleSetSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useDraftCloseGuard(editor !== null, editor, busy);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const openEditor = async (set: CustomRuleSetSummary) => {

@@ -1,3 +1,4 @@
+import { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { useState } from 'react';
 import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@nextui-org/react';
 import { errorMessage } from '../api';
@@ -19,6 +20,7 @@ export default function SubscriptionExclusions({ profiles, subscriptions, onSave
   const [deleteTarget, setDeleteTarget] = useState<SubscriptionExclusion | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useDraftCloseGuard(draft !== null, draft, busy);
 
   function edit(profile?: SubscriptionExclusion) {
     setPreview(null);

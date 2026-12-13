@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useState } from 'react';
 import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Textarea } from '@nextui-org/react';
 import { errorMessage } from '../api';
@@ -19,6 +20,7 @@ export default function DomainPolicyEditor({ id, name, values, autoApply, onClos
   const [text, setText] = useState(values.join('\n'));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useUnsavedChanges(text !== previous.join('\n'), saving);
 
   const save = async () => {
     setSaving(true);

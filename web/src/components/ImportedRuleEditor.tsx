@@ -1,3 +1,4 @@
+import { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { useState } from 'react';
 import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Switch, Textarea } from '@nextui-org/react';
 import { ExternalLink, Plus, X } from 'lucide-react';
@@ -19,6 +20,7 @@ export default function ImportedRuleEditor({ selection, outbounds, autoApply, on
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState('');
+  useDraftCloseGuard(true, [fields, flags, action, outbound], saving);
   const canChangeAction = (!rule.action || rule.action === 'route' || rule.action === 'reject') && !['override_address', 'override_port', 'network_strategy', 'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment', 'tls_fragment_fallback_delay', 'tls_record_fragment'].some(key => key in rule);
   const advanced = Object.fromEntries(Object.entries(rule).filter(([key]) => !(key in importedMatchFields) && !(key in importedBooleanFields) && key !== 'outbound' && key !== 'action' && !(key === 'type' && rule.type === 'default')));
   const options = outbounds.some(option => option.value === outbound) || !outbound ? outbounds : [{ value: outbound, label: `${outbound}（当前值）` }, ...outbounds];

@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useEffect, useState } from 'react';
 import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@nextui-org/react';
 import type { Settings, Node } from '../store';
@@ -13,6 +14,7 @@ export default function ProxyPlanPanel({ settings, preferredNode, onClose, onSav
   const [preview, setPreview] = useState<ProxyPlanPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useUnsavedChanges(selected !== preferredNode || preview !== null, busy);
   useEffect(() => {
     let active = true;
     nodeApi.getAll().then(response => { if (active) setNodes(response.data.data ?? []); }).catch(cause => { if (active) setError(errorMessage(cause, '读取节点失败')); });

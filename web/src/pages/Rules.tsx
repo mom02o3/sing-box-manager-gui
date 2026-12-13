@@ -1,3 +1,4 @@
+import { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Switch,
@@ -98,6 +99,7 @@ export default function Rules() {
   const [stunTemplate, setSTUNTemplate] = useState(false);
   const [requireSource, setRequireSource] = useState(false);
   const [sourceText, setSourceText] = useState('');
+  useDraftCloseGuard(isOpen, [formData, valuesText, portsText, sourceText], submitting);
   const [blocklistOpen, setBlocklistOpen] = useState(false);
   const [domainPolicyID, setDomainPolicyID] = useState<DomainPolicyID | null>(null);
   const [ruleSetManagerOpen, setRuleSetManagerOpen] = useState(false);

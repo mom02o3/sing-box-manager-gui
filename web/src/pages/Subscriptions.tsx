@@ -1,3 +1,4 @@
+import { useDraftCloseGuard } from '../hooks/useUnsavedChanges';
 import { toast } from '../components/Toast';
 import { errorMessage } from '../api';
 import { useEffect, useMemo, useState } from 'react';
@@ -153,6 +154,9 @@ export default function Subscriptions() {
     enabled: true,
   };
   const [filterForm, setFilterForm] = useState<FilterForm>(defaultFilterForm);
+  useDraftCloseGuard(isSubOpen, [name, url, useProxy, exclusionID], isSubmitting);
+  useDraftCloseGuard(isNodeOpen, [nodeForm, nodeEnabled, nodeUrl], isSubmitting);
+  useDraftCloseGuard(isFilterOpen, filterForm, isSubmitting);
   const { includeText, excludeText, ...filterFields } = filterForm;
   const filterConfig = {
     ...filterFields,

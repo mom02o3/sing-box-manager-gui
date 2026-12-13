@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useState } from 'react';
 import { Button, Checkbox, Textarea } from '@nextui-org/react';
 import { Link } from 'react-router-dom';
@@ -28,6 +29,7 @@ export default function ConfigurationImport() {
   const [imported, setImported] = useState(false);
   const [showPolicy, setShowPolicy] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  useUnsavedChanges(Boolean(config.trim()), busy === 'import' || busy === 'rollback');
   const fetchSettings = useStore((state) => state.fetchSettings);
 
   const inspect = async () => {

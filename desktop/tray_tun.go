@@ -85,10 +85,3 @@ func notifyDesktopTunChanged(ctx context.Context, window *mygo.Window, enabled b
 	_, _ = window.Page().EvalContext(ctx, fmt.Sprintf(
 		`window.dispatchEvent(new CustomEvent('sbm:desktop-tun-changed', {detail: %t}))`, enabled))
 }
-
-func showTunError(window *mygo.Window, err error) {
-	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: window, Title: appName, Type: mygo.MessageWarning,
-		Message: "切换 TUN 模式失败", Detail: err.Error(),
-	})
-}

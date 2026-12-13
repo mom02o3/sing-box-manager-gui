@@ -1,3 +1,4 @@
+import useUnsavedChanges from '../hooks/useUnsavedChanges';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Input } from '@nextui-org/react';
@@ -7,6 +8,8 @@ import { toast } from './Toast';
 export default function PasswordSettings() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty, busy);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -43,7 +46,7 @@ export default function PasswordSettings() {
       <p className="mt-1 text-xs leading-relaxed text-zinc-500">
         可以设置自己好记的密码或短语，长度为 12–72 字节。修改后所有设备需重新登录。
       </p>
-      <form id="change-password" method="post" onSubmit={submit} className="mt-4 space-y-4">
+      <form id="change-password" method="post" onSubmit={submit} onInput={() => setDirty(true)} className="mt-4 space-y-4">
         <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
         <div className="grid gap-4 sm:grid-cols-3">
           <Input name="current_password" label="当前密码" type="password" autoComplete="current-password" isRequired isDisabled={busy} />
