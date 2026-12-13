@@ -239,6 +239,7 @@ func (s *Server) setupRoutes() {
 			// jail 应用管理：仅 Linux 桌面且系统支持 jail 时可用（handler 内再校验一次）。
 			api.GET("/desktop/jail/apps", s.listJailApps)
 			api.POST("/desktop/jail/apps", s.createJailApp)
+			api.PUT("/desktop/jail/apps/:file/hidden-original", s.setJailAppOriginalHidden)
 			api.POST("/desktop/jail/apps/:file/launch", s.launchJailApp)
 			api.DELETE("/desktop/jail/apps/:file", s.deleteJailApp)
 			api.GET("/desktop/jail/desktop-entries", s.listJailDesktopEntries)

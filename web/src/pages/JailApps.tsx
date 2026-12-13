@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, useDisclosure } from '@nextui-org/react';
+import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Switch, useDisclosure } from '@nextui-org/react';
 import { AlertCircle, AppWindow, Play, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { errorMessage, jailApi, type JailDesktopEntry } from '../api';
@@ -23,9 +23,11 @@ export default function JailApps() {
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [unavailable, setUnavailable] = useState('');
   const [busyFile, setBusyFile] = useState('');
-  const [addingPath, setAddingPath] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [changingVisibility, setChangingVisibility] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [query, setQuery] = useState('');
+  const [pendingAdd, setPendingAdd] = useState<JailDesktopEntry | null>(null);
   const [hideOriginal, setHideOriginal] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<JailDesktopEntry | null>(null);
   const { isOpen, onOpen, onClose } = useDisclosure();
@@ -62,18 +64,43 @@ export default function JailApps() {
     }
   };
 
-  const add = async (entry: JailDesktopEntry) => {
-    if (addingPath) return; // 一次只生成一个：隐藏原启动器会写同一个用户目录文件。
-    setAddingPath(entry.path);
+  const closeAddConfirmation = () => {
+    if (adding) return;
+    setPendingAdd(null);
+    setHideOriginal(false);
+  };
+
+  const add = async () => {
+    if (!pendingAdd || adding) return;
+    const entry = pendingAdd;
+    setAdding(true);
     try {
       await jailApi.add(entry.path, hideOriginal);
+      setPendingAdd(null);
+      setHideOriginal(false);
       toast.success(`已生成 ${entry.name} 的 jail 启动器`);
       setCandidates((current) => current.map((item) => (item.path === entry.path ? { ...item, added: true } : item)));
       await load();
     } catch (error) {
       toast.error(errorMessage(error, '生成 jail 启动器失败'));
     } finally {
-      setAddingPath('');
+      setAdding(false);
+    }
+  };
+
+  const setOriginalHidden = async (entry: JailDesktopEntry, hidden: boolean) => {
+    if (loading || busyFile || changingVisibility) return;
+    setChangingVisibility(true);
+    setBusyFile(entry.file);
+    try {
+      const res = await jailApi.setOriginalHidden(entry.file, hidden);
+      const saved = res.data.data.hidden_original;
+      setApps((current) => current.map((item) => item.file === entry.file ? { ...item, hidden_original: saved } : item));
+    } catch (error) {
+      toast.error(errorMessage(error, '无法更改原启动器的隐藏状态'));
+    } finally {
+      setBusyFile('');
+      setChangingVisibility(false);
     }
   };
 
@@ -141,8 +168,7 @@ export default function JailApps() {
             jail 应用管理
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-            把已有的 .desktop 改写成经 jail-run 启动的版本（文件名为 jail__&lt;原文件名&gt;，并记录来源文件），
-            启动后应用的流量走 sbm 托管的 jail 网络命名空间。
+            把已有的 .desktop 改写成经 jail-run 启动的版本。
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -152,6 +178,7 @@ export default function JailApps() {
             className="font-mono text-xs rounded-[3px]"
             startContent={<RefreshCw className="size-3.5" />}
             isLoading={loading}
+            isDisabled={changingVisibility}
             onPress={() => void load()}
           >
             刷新
@@ -196,24 +223,32 @@ export default function JailApps() {
                         手动创建
                       </span>
                     )}
-                    {entry.hidden_original && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-[2px] border border-amber-500/40 text-amber-600 dark:text-amber-300">
-                        原启动器已隐藏
-                      </span>
-                    )}
                   </div>
                   <p className="font-mono text-[11px] text-zinc-500 mt-1 break-all">{entry.file}</p>
                   {entry.origin && (
                     <p className="font-mono text-[11px] text-zinc-500 break-all">来源：{entry.origin}</p>
                   )}
                   <p className="font-mono text-[11px] text-zinc-400 mt-1 break-all">{entry.exec}</p>
+                  <div className="mt-2" title={entry.origin ? undefined : '没有原启动器记录'}>
+                    <Switch
+                      size="sm"
+                      aria-label={`隐藏 ${entry.name} 的原启动器`}
+                      isSelected={entry.hidden_original}
+                      isDisabled={!entry.managed || !entry.origin || loading || !!busyFile}
+                      onValueChange={(hidden) => void setOriginalHidden(entry, hidden)}
+                      classNames={{ label: 'text-xs text-zinc-600 dark:text-zinc-400' }}
+                    >
+                      隐藏原启动器
+                    </Switch>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Button
                     size="sm"
                     className="font-mono text-xs rounded-[3px] bg-[#ff5722] text-white"
                     startContent={<Play className="size-3.5" />}
-                    isLoading={busyFile === entry.file}
+                    isLoading={!changingVisibility && !deleting && busyFile === entry.file}
+                    isDisabled={!!busyFile}
                     onPress={() => void launch(entry)}
                   >
                     启动
@@ -224,7 +259,7 @@ export default function JailApps() {
                     color="danger"
                     className="font-mono text-xs rounded-[3px]"
                     startContent={<Trash2 className="size-3.5" />}
-                    isDisabled={!entry.managed || busyFile === entry.file}
+                    isDisabled={!entry.managed || !!busyFile}
                     title={entry.managed ? '删除启动器文件' : '手动创建的 jail 启动器不在这里删除'}
                     onPress={() => setPendingDelete(entry)}
                   >
@@ -238,8 +273,8 @@ export default function JailApps() {
       </div>
 
       <Modal
-        isOpen={isOpen}
-        onClose={onClose}
+        isOpen={isOpen && !pendingAdd}
+        onClose={() => { if (!pendingAdd) onClose(); }}
         size="3xl"
         scrollBehavior="inside"
         classNames={{
@@ -260,14 +295,6 @@ export default function JailApps() {
               startContent={<Search className="size-3.5 text-zinc-500" />}
               classNames={{ input: 'font-mono text-xs' }}
             />
-            <Checkbox
-              size="sm"
-              isSelected={hideOriginal}
-              onValueChange={setHideOriginal}
-              classNames={{ label: 'text-xs text-zinc-300' }}
-            >
-              同时隐藏原应用启动器（在用户目录写入同名 .desktop，NoDisplay=true；删除 jail 启动器时自动还原）
-            </Checkbox>
             {loadingCandidates ? (
               <p className="font-mono text-xs text-zinc-500 py-6 text-center">正在扫描应用目录…</p>
             ) : filtered.length === 0 ? (
@@ -284,9 +311,11 @@ export default function JailApps() {
                     <Button
                       size="sm"
                       className="font-mono text-xs rounded-[3px] bg-[#ff5722] text-white shrink-0"
-                      isDisabled={entry.added || addingPath !== ''}
-                      isLoading={addingPath === entry.path}
-                      onPress={() => void add(entry)}
+                      isDisabled={entry.added || adding}
+                      onPress={() => {
+                        setHideOriginal(false);
+                        setPendingAdd(entry);
+                      }}
                     >
                       {entry.added ? '已添加' : '添加'}
                     </Button>
@@ -304,6 +333,21 @@ export default function JailApps() {
       </Modal>
 
       <ConfirmModal
+        title="确认添加应用"
+        isOpen={pendingAdd !== null}
+        busy={adding}
+        onClose={closeAddConfirmation}
+        onConfirm={() => void add()}
+        confirmLabel="确认添加"
+      >
+        <p>为「{pendingAdd?.name}」创建 jail 启动器？</p>
+        <Checkbox size="sm" isDisabled={adding} isSelected={hideOriginal} onValueChange={setHideOriginal}>
+          同时隐藏原启动器
+        </Checkbox>
+        <p className="text-zinc-400">之后可在应用列表里关闭隐藏，或删除 jail 启动器以恢复原来的设置。</p>
+      </ConfirmModal>
+
+      <ConfirmModal
         title="删除 jail 启动器"
         isOpen={pendingDelete !== null}
         busy={deleting}
@@ -316,7 +360,7 @@ export default function JailApps() {
         </p>
         {pendingDelete?.hidden_original ? (
           <p>
-            原应用启动器 <span className="font-mono">{pendingDelete.origin}</span> 会被恢复成添加之前的样子（重新出现在应用菜单里）。
+            原应用启动器 <span className="font-mono">{pendingDelete.origin}</span> 会恢复为隐藏前的状态。
           </p>
         ) : (
           <p>

@@ -193,6 +193,7 @@ export const jailApi = {
   apps: () => api.get('/desktop/jail/apps'),
   candidates: () => api.get('/desktop/jail/desktop-entries'),
   add: (path: string, hideOriginal = false) => api.post('/desktop/jail/apps', { path, hide_original: hideOriginal }),
+  setOriginalHidden: (file: string, hidden: boolean) => api.put(`/desktop/jail/apps/${encodeURIComponent(file)}/hidden-original`, { hidden }),
   launch: (file: string) => api.post(`/desktop/jail/apps/${encodeURIComponent(file)}/launch`, {}),
   remove: (file: string) => api.delete(`/desktop/jail/apps/${encodeURIComponent(file)}`),
 };

@@ -3,11 +3,13 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/daemon"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
@@ -170,6 +172,7 @@ func TestJailAppRoutesRequireDesktopSession(t *testing.T) {
 		{"GET", "/api/desktop/jail/apps"},
 		{"POST", "/api/desktop/jail/apps"},
 		{"POST", "/api/desktop/jail/apps/jail__chatgpt.desktop/launch"},
+		{"PUT", "/api/desktop/jail/apps/jail__chatgpt.desktop/hidden-original"},
 		{"DELETE", "/api/desktop/jail/apps/jail__chatgpt.desktop"},
 		{"GET", "/api/desktop/jail/desktop-entries"},
 	} {
@@ -609,5 +612,107 @@ func TestReadDesktopFileStripsBOM(t *testing.T) {
 	}
 	if desktopEntryValues(raw)["Exec"] != "app" {
 		t.Errorf("BOM should be stripped: %q", raw)
+	}
+}
+
+func TestJailAppOriginalVisibility(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		mode := jailHideModeInPlace
+		if override {
+			mode = jailHideModeOverride
+		}
+		t.Run(mode, func(t *testing.T) {
+			_, userDir := newJailAppsTestServer(t)
+			sourceDir := userDir
+			if override {
+				sourceDir = flatpakDir(userDir)
+				if err := os.MkdirAll(sourceDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const raw = "[Desktop Entry]\nType=Application\nName=Example\nExec=example %U\n"
+			source := filepath.Join(sourceDir, "example.desktop")
+			userFile := filepath.Join(userDir, "example.desktop")
+			jailFile := filepath.Join(userDir, "jail__example.desktop")
+			generated, err := buildJailDesktop(raw, "jail-run", jailDesktopOriginKey+"="+source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{source: raw, jailFile: generated} {
+				if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			router := gin.New()
+			router.PUT("/apps/:file/hidden-original", updateJailOriginalVisibility)
+			set := func(file, body string, want int) string {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPut, "/apps/"+file+"/hidden-original", strings.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, r)
+				if w.Code != want {
+					t.Fatalf("set %s: got %d, want %d: %s", body, w.Code, want, w.Body)
+				}
+				return w.Body.String()
+			}
+			file := filepath.Base(jailFile)
+			set(file, `{}`, http.StatusBadRequest)
+			set("jail-chatgpt.desktop", `{"hidden":true}`, http.StatusBadRequest)
+			if override {
+				if err := os.WriteFile(userFile, []byte(raw), 0644); err != nil {
+					t.Fatal(err)
+				}
+				set(file, `{"hidden":true}`, http.StatusConflict)
+				if mustRead(t, userFile) != raw || mustRead(t, jailFile) != generated {
+					t.Fatal("conflict changed launchers")
+				}
+				if err := os.Remove(userFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if response := set(file, `{"hidden":true}`, http.StatusOK); !strings.Contains(response, `"hidden_original":true`) {
+					t.Fatalf("unexpected response: %s", response)
+				}
+			}
+			if desktopEntryValues(mustRead(t, userFile))["NoDisplay"] != "true" {
+				t.Fatal("original should be hidden")
+			}
+			if values := desktopEntryValues(mustRead(t, jailFile)); values[jailDesktopHideModeKey] != mode || !isJailExec(values["Exec"]) {
+				t.Fatalf("unexpected jail launcher: %v", values)
+			}
+			if response := set(file, `{"hidden":false}`, http.StatusOK); !strings.Contains(response, `"hidden_original":false`) {
+				t.Fatalf("unexpected response: %s", response)
+			}
+			if override {
+				if _, err := os.Stat(userFile); !os.IsNotExist(err) {
+					t.Fatalf("user override was not removed: %v", err)
+				}
+			}
+			if values := desktopEntryValues(mustRead(t, source)); values["NoDisplay"] != "" || values["Exec"] != "example %U" {
+				t.Fatalf("original was not restored: %v", values)
+			}
+			if values := desktopEntryValues(mustRead(t, jailFile)); values[jailDesktopHideKey] != "" || values[jailDesktopHideModeKey] != "" || values[jailDesktopOriginKey] != source {
+				t.Fatalf("unexpected record after restore: %v", values)
+			}
+		})
+	}
+}
+
+func TestJailHideOriginalDoesNotReplaceExistingUserFile(t *testing.T) {
+	userDir := t.TempDir()
+	const userRaw = "[Desktop Entry]\nName=Custom\nExec=example --custom\n"
+	const sourceRaw = "[Desktop Entry]\nName=Example\nExec=example\n"
+	userFile := filepath.Join(userDir, "example.desktop")
+	if err := os.WriteFile(userFile, []byte(userRaw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "example.desktop")
+	if err := hideOriginalLauncher(userDir, source, jailHideModeOverride, sourceRaw, desktopEntryValues(sourceRaw)); !os.IsExist(err) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+	if got := mustRead(t, userFile); got != userRaw {
+		t.Fatalf("existing user launcher changed: %q", got)
 	}
 }

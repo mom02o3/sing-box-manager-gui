@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/daemon"
@@ -33,6 +34,9 @@ const (
 	jailRunCommandName        = "jail-run"
 	jailDesktopEntryGroup     = "Desktop Entry"
 )
+
+// 生成、切换和删除可能同时修改同一对启动器。
+var jailLauncherMu sync.Mutex
 
 // jailDesktopEntry 是界面上展示的一个 .desktop：候选应用或已生成的 jail 启动器。
 type jailDesktopEntry struct {
@@ -395,6 +399,8 @@ func (s *Server) listJailApps(c *gin.Context) {
 	if !s.jailAppsGuard(c) {
 		return
 	}
+	jailLauncherMu.Lock()
+	defer jailLauncherMu.Unlock()
 	userDir, err := jailApplicationsDir()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -480,6 +486,8 @@ func (s *Server) createJailApp(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "需要 .desktop 文件路径"})
 		return
 	}
+	jailLauncherMu.Lock()
+	defer jailLauncherMu.Unlock()
 	userDir, err := jailApplicationsDir()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -520,7 +528,7 @@ func (s *Server) createJailApp(c *gin.Context) {
 			metadata = append(metadata,
 				jailDesktopOriginNoDisplay+"="+strconv.FormatBool(sourceValues["NoDisplay"] == "true"))
 		} else {
-			if _, err := os.Stat(userFile); err == nil {
+			if _, err := os.Lstat(userFile); err == nil {
 				c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("用户目录里已有同名启动器 %s，请直接用它生成", userFile)})
 				return
 			}
@@ -534,15 +542,15 @@ func (s *Server) createJailApp(c *gin.Context) {
 		return
 	}
 	target := filepath.Join(userDir, jailDesktopPrefix+filepath.Base(source))
-	if _, err := os.Stat(target); err == nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "该应用已经添加过 jail 启动器"})
-		return
-	}
 	if err := os.MkdirAll(userDir, jailDesktopDirMode); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("创建 %s 失败：%v", userDir, err)})
 		return
 	}
-	if err := writeFileAtomic(target, []byte(content), jailDesktopFileMode); err != nil {
+	if err := saveLauncherAtomic(target, []byte(content), jailDesktopFileMode, false); err != nil {
+		if os.IsExist(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "该应用已经添加过 jail 启动器"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("写入 %s 失败：%v", target, err)})
 		return
 	}
@@ -550,6 +558,10 @@ func (s *Server) createJailApp(c *gin.Context) {
 	if hideMode != "" {
 		if err := hideOriginalLauncher(userDir, source, hideMode, raw, sourceValues); err != nil {
 			_ = os.Remove(target)
+			if os.IsExist(err) {
+				c.JSON(http.StatusConflict, gin.H{"error": "用户目录里已有同名启动器"})
+				return
+			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("隐藏原启动器失败：%v", err)})
 			return
 		}
@@ -564,6 +576,126 @@ func (s *Server) createJailApp(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": entry})
 }
 
+// setJailAppOriginalHidden 更改原启动器可见性，不重新生成 jail 启动器。
+func (s *Server) setJailAppOriginalHidden(c *gin.Context) {
+	if !s.jailAppsGuard(c) {
+		return
+	}
+	updateJailOriginalVisibility(c)
+}
+
+func updateJailOriginalVisibility(c *gin.Context) {
+	file := c.Param("file")
+	var request struct {
+		Hidden *bool `json:"hidden"`
+	}
+	if !validDesktopFileName(file) || !strings.HasPrefix(file, jailDesktopPrefix) || c.ShouldBindJSON(&request) != nil || request.Hidden == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "需要受管 jail 启动器和隐藏状态"})
+		return
+	}
+	userDir, err := jailApplicationsDir()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	jailLauncherMu.Lock()
+	defer jailLauncherMu.Unlock()
+	target := filepath.Join(userDir, file)
+	info, err := os.Lstat(target)
+	if os.IsNotExist(err) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "找不到该 jail 应用"})
+		return
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取受管 jail 启动器"})
+		return
+	}
+	raw, err := readDesktopFile(target)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	values := desktopEntryValues(raw)
+	source := values[jailDesktopOriginKey]
+	allowed := false
+	if filepath.IsAbs(source) && source == filepath.Clean(source) && file == jailDesktopPrefix+filepath.Base(source) {
+		for _, dir := range jailSourceDirs(userDir) {
+			if filepath.Dir(source) == filepath.Clean(dir) {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed || !isJailExec(values["Exec"]) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "该启动器没有有效的原应用记录"})
+		return
+	}
+	respond := func() {
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"hidden_original": *request.Hidden}})
+	}
+	if *request.Hidden == (values[jailDesktopHideKey] == "true") {
+		respond()
+		return
+	}
+	if !*request.Hidden {
+		if err := restoreOriginalLauncher(userDir, values); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("恢复原启动器失败：%v", err)})
+			return
+		}
+		updated := raw
+		for _, key := range []string{jailDesktopHideKey, jailDesktopHideModeKey, jailDesktopOriginNoDisplay} {
+			updated = rewriteDesktopEntryKey(updated, key, "")
+		}
+		if err := writeFileAtomic(target, []byte(updated), info.Mode().Perm()); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("保存隐藏状态失败：%v", err)})
+			return
+		}
+		respond()
+		return
+	}
+	sourceRaw, err := readDesktopFile(source)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("无法读取原启动器：%v", err)})
+		return
+	}
+	sourceValues := desktopEntryValues(sourceRaw)
+	if kind := sourceValues["Type"]; (kind != "" && kind != "Application") || sourceValues["Exec"] == "" || isJailExec(sourceValues["Exec"]) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "原文件已不再是可用的应用启动器"})
+		return
+	}
+	mode := jailHideModeInPlace
+	previousNoDisplay := strconv.FormatBool(sourceValues["NoDisplay"] == "true")
+	if filepath.Dir(source) != filepath.Clean(userDir) {
+		mode = jailHideModeOverride
+		previousNoDisplay = ""
+		if _, err := os.Lstat(filepath.Join(userDir, filepath.Base(source))); !os.IsNotExist(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "用户目录已有同名启动器，或无法确认该位置可写"})
+			return
+		}
+	}
+	updated := rewriteDesktopEntryKey(raw, jailDesktopHideKey, "true")
+	updated = rewriteDesktopEntryKey(updated, jailDesktopHideModeKey, mode)
+	updated = rewriteDesktopEntryKey(updated, jailDesktopOriginNoDisplay, previousNoDisplay)
+	// 先保存恢复记录；若隐藏失败，恢复原 jail 文件，不删除启动器。
+	if err := writeFileAtomic(target, []byte(updated), info.Mode().Perm()); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("保存隐藏状态失败：%v", err)})
+		return
+	}
+	if err := hideOriginalLauncher(userDir, source, mode, sourceRaw, sourceValues); err != nil {
+		if rollbackErr := writeFileAtomic(target, []byte(raw), info.Mode().Perm()); rollbackErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("隐藏原启动器失败：%v；恢复记录回滚失败：%v", err, rollbackErr)})
+			return
+		}
+		if os.IsExist(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "用户目录里已有同名启动器"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("隐藏原启动器失败：%v", err)})
+		return
+	}
+	respond()
+}
+
 // hideOriginalLauncher 让原应用启动器从应用菜单里消失：raw 是源文件内容。
 func hideOriginalLauncher(userDir, source, mode, raw string, sourceValues map[string]string) error {
 	if mode == jailHideModeInPlace {
@@ -575,7 +707,7 @@ func hideOriginalLauncher(userDir, source, mode, raw string, sourceValues map[st
 	// 系统目录里的启动器不能改：在用户目录放一份同名覆盖文件。
 	override := rewriteDesktopEntryKey(raw, "NoDisplay", "true")
 	override = rewriteDesktopEntryKey(override, jailDesktopOverrideMarker, "true")
-	return writeFileAtomic(filepath.Join(userDir, filepath.Base(source)), []byte(override), jailDesktopFileMode)
+	return saveLauncherAtomic(filepath.Join(userDir, filepath.Base(source)), []byte(override), jailDesktopFileMode, false)
 }
 
 // writeLauncher 原地改写用户目录里的启动器：跟随符号链接写到真实文件，并保留原权限，
@@ -676,6 +808,8 @@ func (s *Server) deleteJailApp(c *gin.Context) {
 	if !s.jailAppsGuard(c) {
 		return
 	}
+	jailLauncherMu.Lock()
+	defer jailLauncherMu.Unlock()
 	file := c.Param("file")
 	if !validDesktopFileName(file) || !strings.HasPrefix(file, jailDesktopPrefix) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "只能删除本应用生成的 jail__ 启动器"})
@@ -709,6 +843,10 @@ func (s *Server) deleteJailApp(c *gin.Context) {
 }
 
 func writeFileAtomic(path string, raw []byte, mode os.FileMode) error {
+	return saveLauncherAtomic(path, raw, mode, true)
+}
+
+func saveLauncherAtomic(path string, raw []byte, mode os.FileMode, replace bool) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), ".sbm-jail-*")
 	if err != nil {
 		return err
@@ -725,6 +863,10 @@ func writeFileAtomic(path string, raw []byte, mode os.FileMode) error {
 	}
 	if err := temp.Close(); err != nil {
 		return err
+	}
+	if !replace {
+		// 原子发布已写完的文件；如果有人先创建了目标，保留对方的文件。
+		return os.Link(name, path)
 	}
 	return os.Rename(name, path)
 }
