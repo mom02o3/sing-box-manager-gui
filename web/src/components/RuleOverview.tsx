@@ -247,9 +247,9 @@ export default function RuleOverview(props: Props) {
               <thead className="text-[10px] text-zinc-500 uppercase tracking-wider bg-black/40 border-b border-white/[0.06]">
                 <tr>
                   <th className="py-2.5 px-4 font-semibold">MATCH CRITERIA (匹配流量)</th>
-                  <th className="py-2.5 px-3 font-semibold">ACTION / ROUTE (出站行为)</th>
-                  <th className="py-2.5 px-3 font-semibold">SOURCE (来源)</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">CONTROLS (操作)</th>
+                  <th className="w-40 py-2.5 px-3 font-semibold">ACTION / ROUTE (出站行为)</th>
+                  <th className="w-px whitespace-nowrap py-2.5 px-3 font-semibold">SOURCE (来源)</th>
+                  <th className="w-px whitespace-nowrap py-2.5 px-4 font-semibold text-right">CONTROLS (操作)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
@@ -316,12 +316,12 @@ export default function RuleOverview(props: Props) {
                       {row.group && overview?.outbound_redirects?.[row.group.outbound] && <p className="mt-1 text-[11px] text-[#ff5722]">整理后：{row.outcome}</p>}
                     </td>
                     <td className="py-3 px-3">
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-[2px] bg-white/[0.04] border border-white/[0.08] text-zinc-400">
+                      <span className="inline-block whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded-[2px] bg-white/[0.04] border border-white/[0.08] text-zinc-400">
                         {row.origin}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <div className="flex justify-end items-center gap-1.5 whitespace-nowrap">
+                      <div className="inline-flex w-max items-center gap-1.5 whitespace-nowrap">
                         {row.rule ? (
                           <>
                             {section.key === 'tail' && ([-1, 1] as const).map(step => (
