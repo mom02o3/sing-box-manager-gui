@@ -550,11 +550,16 @@ export default function Settings() {
                   : '完整网关接管 (Gateway TUN)'
                 : '单机代理 (Standalone)'}
             </span>
-            。接入模式与设备策略请在{' '}
-            <Link to="/gateway" className="text-interface-orange hover:underline font-mono">
-              [部署与设备]
-            </Link>{' '}
-            管理。
+            。
+            {!desktop && (
+              <>
+                接入模式与设备策略请在{' '}
+                <Link to="/gateway" className="text-interface-orange hover:underline font-mono">
+                  [部署与设备]
+                </Link>{' '}
+                管理。
+              </>
+            )}
           </p>
         </div>
 
