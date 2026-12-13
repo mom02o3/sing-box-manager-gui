@@ -74,6 +74,31 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       <p role="status">桌面会话不可用，请重新打开 SingBox Manager。</p>
     </main>
   );
+  // 状态未确定前不要渲染登录卡片：桌面端和已登录的浏览器都会短暂显示该分支，
+  // 先渲染中性加载页，等状态确认是未登录后才展示登录表单。
+  if (!status) return (
+    <main className="min-h-screen flex items-center justify-center bg-background text-foreground">
+      {error ? (
+        <div className="flex w-full max-w-md flex-col items-center gap-3 px-6 text-center">
+          <p role="alert" className="w-full rounded-[3px] bg-rose-500/10 border border-rose-500/30 text-rose-400 font-mono text-xs text-left whitespace-pre-wrap p-3">
+            [ERROR] {error}
+          </p>
+          <Button
+            size="sm"
+            className="font-mono text-xs bg-[#ff5722] text-black font-semibold rounded-[2px]"
+            onPress={refresh}
+          >
+            RETRY CONNECTION
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-3" role="status">
+          <Spinner size="sm" color="warning" />
+          <span className="font-mono text-xs text-zinc-400">CONNECTING TO DAEMON...</span>
+        </div>
+      )}
+    </main>
+  );
   return (
     <main className="min-h-screen bg-[#070709] bg-grid-tech flex items-center justify-center p-6 text-[#ededed]">
       <div className="w-full max-w-md rounded-[4px] border border-white/[0.12] bg-[#0b0c10] shadow-[0_20px_60px_rgba(0,0,0,0.9)] overflow-hidden">
@@ -92,29 +117,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         </div>
 
         <div className="p-6 sm:p-8 space-y-6">
-          {!status ? (
-            <div className="space-y-4 py-8 text-center">
-              {error ? (
-                <>
-                  <div className="p-3 rounded-[3px] bg-rose-500/10 border border-rose-500/30 text-rose-400 font-mono text-xs text-left whitespace-pre-wrap">
-                    [ERROR] {error}
-                  </div>
-                  <Button
-                    size="sm"
-                    className="font-mono text-xs bg-[#ff5722] text-black font-semibold rounded-[2px] mt-2"
-                    onPress={refresh}
-                  >
-                    RETRY CONNECTION
-                  </Button>
-                </>
-              ) : (
-                <div className="flex flex-col items-center gap-3">
-                  <Spinner size="sm" color="warning" />
-                  <span className="font-mono text-xs text-zinc-400">CONNECTING TO DAEMON...</span>
-                </div>
-              )}
-            </div>
-          ) : (
             <form key={status.setup_required ? 'setup' : 'login'} id={status.setup_required ? 'setup' : 'login'} method="post" onSubmit={submit} className="space-y-4">
               <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
               <div className="space-y-1">
@@ -199,7 +201,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                 {status.setup_required ? '设置密码并登录' : '登录'}
               </Button>
             </form>
-          )}
 
           {window.location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && (
             <div className="p-2.5 rounded-[2px] bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 font-mono text-[11px]">
