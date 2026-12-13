@@ -232,6 +232,7 @@ export default function Settings() {
     [formData, baseline]
   );
   const isDirty = changedKeys.length > 0;
+  const tunControlsBusy = saving || requestingTunAuthorization;
   const changeSummary = describeChanges(changedKeys);
 
   const handleDiscard = () => {
@@ -378,7 +379,7 @@ export default function Settings() {
   };
 
   const handleSave = async () => {
-    if (formData) {
+    if (formData && !tunControlsBusy) {
       setSaving(true);
       try {
         await updateSettings({
@@ -401,6 +402,7 @@ export default function Settings() {
   };
 
   const handleTunAuthorization = async () => {
+    if (tunControlsBusy) return;
     setRequestingTunAuthorization(true);
     try {
       await kernelApi.authorizeDesktopTun();
@@ -579,9 +581,10 @@ export default function Settings() {
               : 'bg-default-100 dark:bg-white/[0.06] text-default-500'}`}
             startContent={<Save className="w-3.5 h-3.5" />}
             isLoading={saving}
+            isDisabled={tunControlsBusy}
             onPress={handleSave}
           >
-            保存所有设置
+            {saving ? '保存中…' : '保存所有设置'}
           </Button>
         </div>
       </div>
@@ -770,14 +773,16 @@ export default function Settings() {
             <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="font-mono text-xs font-semibold text-zinc-200">TUN 虚拟网卡模式</p>
-                <p className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
-                  {formData.deployment_role === 'gateway'
-                    ? formData.gateway?.access_mode === 'dns'
-                      ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
-                      : '完整网关接管已激活，由系统网络接管流水线统一调度'
-                    : tunAvailable
-                      ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
-                      : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'}
+                <p className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed" aria-live="polite">
+                  {requestingTunAuthorization ? '正在处理 TUN 授权，请稍候…'
+                    : saving && changedKeys.includes('tun_enabled') ? '正在保存 TUN 设置，请稍候…'
+                      : formData.deployment_role === 'gateway'
+                        ? formData.gateway?.access_mode === 'dns'
+                          ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
+                          : '完整网关接管已激活，由系统网络接管流水线统一调度'
+                        : tunAvailable
+                          ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
+                          : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'}
                 </p>
                 {formData.deployment_role !== 'gateway' && !tunAvailable && !canRequestTunAuthorization && (
                   <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
@@ -790,6 +795,7 @@ export default function Settings() {
                     variant="flat"
                     className="mt-2"
                     isLoading={requestingTunAuthorization}
+                    isDisabled={tunControlsBusy}
                     onPress={handleTunAuthorization}
                   >
                     {kernelInfo?.os === 'windows' ? '请求 Windows 授权' : '请求系统授权'}
@@ -798,7 +804,8 @@ export default function Settings() {
               </div>
               <Switch
                 size="sm"
-                isDisabled={formData.deployment_role === 'gateway' || (!tunAvailable && !canDisableSavedTun)}
+                aria-label="TUN 虚拟网卡模式"
+                isDisabled={tunControlsBusy || formData.deployment_role === 'gateway' || (!tunAvailable && !canDisableSavedTun)}
                 isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled && (tunAvailable || desktop)}
                 onValueChange={(enabled) => setFormData({ ...formData, tun_enabled: enabled })}
                 classNames={{
@@ -1319,7 +1326,7 @@ export default function Settings() {
               variant="light"
               className="font-mono text-xs rounded-[3px] text-default-600 dark:text-zinc-300"
               startContent={<RotateCcw className="w-3.5 h-3.5" />}
-              isDisabled={saving}
+              isDisabled={tunControlsBusy}
               onPress={handleDiscard}
             >
               放弃修改
@@ -1333,9 +1340,10 @@ export default function Settings() {
               : 'bg-default-100 dark:bg-white/[0.06] text-default-500'}`}
             startContent={<Save className="w-3.5 h-3.5" />}
             isLoading={saving}
+            isDisabled={tunControlsBusy}
             onPress={handleSave}
           >
-            保存所有设置
+            {saving ? '保存中…' : '保存所有设置'}
           </Button>
         </div>
       </div>
