@@ -231,7 +231,7 @@ export default function Layout({ children }: LayoutProps) {
       {/* 主界面区域 */}
       <div className="min-w-0 flex-1 md:ml-64 flex flex-col min-h-screen">
         {/* 顶部极客状态条 */}
-        <header className="min-h-12 border-b border-zinc-200/80 dark:border-white/[0.08] bg-white/90 dark:bg-[#070709]/80 backdrop-blur-md px-3 py-1.5 md:px-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sticky top-0 z-10 select-none transition-colors duration-150">
+        <header className="min-h-12 border-b border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-[#070709] px-3 py-1.5 md:px-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sticky top-0 z-10 select-none transition-colors duration-150">
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 dark:text-zinc-400">
             <button aria-label={navigationOpen ? '关闭导航菜单' : '打开导航菜单'} aria-expanded={navigationOpen} className="p-1.5 md:hidden" onClick={() => setNavigationOpen(!navigationOpen)}>{navigationOpen ? <X className="size-4" /> : <Menu className="size-4" />}</button>
             <span className="text-zinc-400 dark:text-zinc-600">SBM</span>
