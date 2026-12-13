@@ -31,7 +31,7 @@ import (
 )
 
 var (
-	Version                                   = "0.6.3" // build.sh 与发布流程通过 -ldflags 覆盖
+	Version                                   = "0.6.4" // build.sh 与发布流程通过 -ldflags 覆盖
 	BuildTime                                 = "unknown"
 	GitCommit                                 = "unknown"
 	dataDir                                   string
