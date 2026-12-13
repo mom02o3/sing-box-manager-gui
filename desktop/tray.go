@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/godbus/dbus/v5"
 )
 
 //go:embed resources/icon.png
@@ -29,6 +30,7 @@ func installTray(window *mygo.Window, panel url.URL, token string) error {
 		options.Menu = menu
 	}
 	tray, err := mygo.NewTray(options)
+	installWindowCloseHandler(ctx, window, err == nil)
 	if err != nil {
 		cancel()
 		return err
@@ -40,15 +42,6 @@ func installTray(window *mygo.Window, panel url.URL, token string) error {
 			tray.PopUpMenu()
 			tray.SetMenu(nil)
 		})
-		var quitting bool // MyGo calls these listeners on the main thread.
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
-		mygo.App.OnQuitCanceled(func() { quitting = false })
-		window.OnClose(func(event *mygo.CloseEvent) {
-			if !quitting {
-				event.PreventDefault()
-				window.Hide()
-			}
-		})
 	}
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible {
@@ -57,6 +50,71 @@ func installTray(window *mygo.Window, panel url.URL, token string) error {
 	})
 	mygo.App.OnQuit(cancel)
 	return nil
+}
+
+func installWindowCloseHandler(ctx context.Context, window *mygo.Window, trayCreated bool) {
+	var quitting, closePending bool // MyGo calls these listeners on the main thread.
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
+	mygo.App.OnQuitCanceled(func() { quitting = false })
+	window.OnClose(func(event *mygo.CloseEvent) {
+		if quitting {
+			return
+		}
+		event.PreventDefault()
+		if trayCreated && runtime.GOOS != "linux" {
+			window.Hide()
+			return
+		}
+		if closePending {
+			return
+		}
+		closePending = true
+		go func() {
+			available := trayCreated && linuxTrayHostAvailable(ctx)
+			mygo.RunOnMain(func() {
+				defer func() { closePending = false }()
+				if quitting || window.IsDestroyed() {
+					return
+				}
+				if available {
+					window.Hide()
+					return
+				}
+				if confirmQuitWithoutTray(window) && !quitting && !window.IsDestroyed() {
+					mygo.App.Quit()
+				}
+			})
+		}()
+	})
+}
+
+func confirmQuitWithoutTray(window *mygo.Window) bool {
+	const quitButton = 1
+	result, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: window, Type: mygo.MessageWarning, Title: "确认退出",
+		Message: "系统托盘不可用，要退出应用吗？",
+		Detail:  "退出后会停止代理内核和管理器。",
+		Buttons: []string{"取消", "退出应用"}, DefaultButton: 0, CancelButton: 0,
+	})
+	return err == nil && result.Button == quitButton
+}
+
+// Creating a Linux tray item can succeed even when no panel displays it.
+func linuxTrayHostAvailable(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	conn, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	const watcher = "org.kde.StatusNotifierWatcher"
+	var registered dbus.Variant
+	err = conn.Object(watcher, "/StatusNotifierWatcher").CallWithContext(ctx,
+		"org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart,
+		watcher, "IsStatusNotifierHostRegistered").Store(&registered)
+	host, _ := registered.Value().(bool)
+	return err == nil && host
 }
 
 func newTrayMenu(ctx context.Context, window *mygo.Window, panel url.URL, token string) *mygo.Menu {
