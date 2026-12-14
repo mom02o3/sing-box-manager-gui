@@ -118,7 +118,7 @@ func (p *desktopPanel) create(path string) {
 		BackgroundColor: "light-dark(#f8fafc, #070709)",
 		Page: mygo.PageOptions{
 			TrustedOrigins: []string{origin},
-			PreloadScript:  desktopPreload(origin),
+			PreloadScript:  desktopPreload(origin) + scaleRepaintScript(),
 		},
 	})
 	p.window = window
