@@ -121,6 +121,7 @@ Connection statistics and STUN rules only cover traffic that actually passes thr
 | Guide | Contents |
 |-------|----------|
 | [Deployment, login, and configuration](docs/deployment-modes.md) | Authentication, HTTPS, device policies, configuration import, validation, and recovery |
+| [Deployment and platform capabilities](docs/platform-capabilities.md) | TUN, authorization, system proxy, jail, and gateway support per deployment form and platform |
 | [Mac mini / macOS deployment](docs/macos.md) | Native HTTP/SOCKS proxy, local TUN, and the Linux gateway boundary |
 | [Windows setup](docs/windows.md) | Portable binaries, first login, and mixed proxy setup |
 | [DNS bypass](docs/dns-bypass.md) | Router DNS / static routes, FakeIP, source identity, and verification |
@@ -452,6 +453,7 @@ MIT License
 | 文档 | 内容 |
 |------|------|
 | [部署、登录与配置管理](docs/deployment-modes.md) | 登录鉴权、HTTPS、设备策略、配置导入、校验与恢复 |
+| [部署形态与平台能力对照](docs/platform-capabilities.md) | 各部署方式与平台上的 TUN、授权、系统代理、jail 与网关支持差异 |
 | [Mac mini / macOS 部署](docs/macos.md) | 原生 HTTP/SOCKS 代理、本机 TUN 与 Linux 家庭网关的边界 |
 | [Windows 单机部署](docs/windows.md) | 便携版下载、首次登录与混合代理配置 |
 | [DNS 分流旁路](docs/dns-bypass.md) | 主路由 DNS / 静态路由、FakeIP、来源识别与验收步骤 |

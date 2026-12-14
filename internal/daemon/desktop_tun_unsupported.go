@@ -16,3 +16,13 @@ func authorizeDesktopTun(context.Context, string, string) (desktopTunSession, er
 func RunDesktopTunHelper([]string) error {
 	return fmt.Errorf("当前平台不支持此 TUN 授权方式")
 }
+
+func stopDesktopTunElevated(string, int) error {
+	return fmt.Errorf("当前平台不支持此 TUN 授权方式")
+}
+
+func RunDesktopTunStopHelper([]string) error {
+	return fmt.Errorf("当前平台不支持此 TUN 授权方式")
+}
+
+func verifyTunCorePid(int) bool { return false }

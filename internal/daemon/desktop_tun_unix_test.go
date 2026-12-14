@@ -36,8 +36,8 @@ func TestDesktopTunControlRejectsMixedAndClosesOnDisconnect(t *testing.T) {
 	defer peer.Close()
 	done := make(chan error, 1)
 	go func() { done <- (&tunCoreRunner{}).serve(peer) }()
-	if pid := session.pid(); pid != 0 {
-		t.Fatalf("unexpected initial PID %d", pid)
+	if pid, err := session.pid(); err != nil || pid != 0 {
+		t.Fatalf("unexpected initial PID %d (err %v)", pid, err)
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -48,8 +48,8 @@ func TestDesktopTunControlRejectsMixedAndClosesOnDisconnect(t *testing.T) {
 	if _, err := session.start([]byte(`{"inbounds":[{"type":"mixed"}]}`), writer); err == nil {
 		t.Fatal("privileged runner accepted a mixed-only configuration")
 	}
-	if pid := session.pid(); pid != 0 {
-		t.Fatalf("rejected configuration affected session: %d", pid)
+	if pid, err := session.pid(); err != nil || pid != 0 {
+		t.Fatalf("rejected configuration affected session: %d (err %v)", pid, err)
 	}
 	session.close()
 	select {

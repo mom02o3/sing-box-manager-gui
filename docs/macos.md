@@ -17,7 +17,7 @@ Mac mini 的硬件可以承载两种部署：原生 macOS 运行单机代理，�
 适合 Mac mini 继续运行下载、文件服务等应用，其他设备显式设置代理的场景。
 
 1. 从本仓库的 [Releases](https://github.com/mom02o3/sing-box-manager-gui/releases) 下载二进制，Apple Silicon 使用 `sbm-darwin-arm64`，Intel 使用 `sbm-darwin-amd64`。在下载目录执行 `chmod +x sbm-darwin-arm64`，再用 `./sbm-darwin-arm64 -data "$HOME/.singbox-manager"` 启动。Intel Mac 将命令中的文件名换成 `sbm-darwin-amd64`。每个实例使用独立数据目录。首次登录流程见[部署说明](deployment-modes.md#首次登录及监听)。
-2. 保持部署角色为单机 `desktop`。TUN 只在管理器以 root 运行时默认开启；以普通用户运行时设置页的 TUN 开关会置灰，只提供 mixed 代理，需要 TUN 时先以 root 启动管理器再开启。仅需 HTTP/SOCKS 时保持 TUN 关闭，再应用配置或启动内核。开启“允许局域网访问”，设置空闲 mixed 端口（默认 `2080`）。
+2. 保持部署角色为单机 `desktop`。TUN 只在管理器以 root 运行、或桌面应用拿到系统授权时可用；以普通用户运行 CLI 时设置页的 TUN 开关会置灰，只提供 mixed 代理。仅需 HTTP/SOCKS 时保持 TUN 关闭，再应用配置或启动内核。开启“允许局域网访问”，设置空闲 mixed 端口（默认 `2080`）。
 3. 安装对应架构的 sing-box 内核，添加订阅或节点，检查并应用配置。客户端将 HTTP、HTTPS 或 SOCKS5 代理指向 Mac mini 的 LAN 地址和 mixed 端口。应用是否遵循 macOS 系统代理取决于应用本身；Telegram 等应用可配置自己的 SOCKS5 代理。
 4. macOS 防火墙须允许受信 LAN 客户端连接 mixed 端口。该入口监听所有 IPv4 接口，当前不提供代理入口认证；不要通过公网端口转发暴露它。
 5. Web 管理接口默认绑定回环地址，内核控制 API 固定绑定回环地址；允许 LAN 代理不会同时开放面板。远程管理使用 SSH 转发，或按[部署说明](deployment-modes.md#首次登录及监听)显式配置监听 IP、HTTPS 和来源范围；可信网络也可显式使用 `-allow-insecure-http` 开启管理面板的 HTTP 访问。
@@ -26,11 +26,12 @@ Mac mini 的硬件可以承载两种部署：原生 macOS 运行单机代理，�
 
 ## 本机 TUN 与后台启动
 
-macOS 桌面应用可从设置页请求系统管理员授权，参见 [Linux 和 macOS 桌面 TUN](../desktop/README.md#linux-和-macos-tun)。下文的 root 启动方式适用于 CLI。
+macOS 桌面应用在打开 TUN 开关时请求系统管理员授权，参见[桌面 TUN](../desktop/README.md#tun-是会话内开关)。桌面会话里的 TUN 是运行时开关：每次启动都从关闭开始，不读取也不写入持久设置；关闭时会先把已应用配置改回混合代理，必要时再授权结束遗留的 TUN 内核。下文的 root 启动方式适用于 CLI。
 
-TUN 用于接管这台 Mac 自身的流量，不能代替本项目的 Linux 家庭网关。macOS 创建 TUN 和配置路由需要相应权限；当前用户级 LaunchAgent 不会自动赋予 root 权限。没有 root 权限时，设置页的 TUN 开关会置灰并说明原因，以普通用户启动时已保存的开启状态会被改回关闭；无权限时也应检查启动日志，不能以“launchd 已安装”判断 TUN 已工作。
+TUN 用于接管这台 Mac 自身的流量，不能代替本项目的 Linux 家庭网关。macOS 创建 TUN 和配置路由需要 root 权限；用户级 LaunchAgent 不会获得该权限，因此 launchd 部署下 TUN 不可用，设置页的开关会置灰并说明原因。CLI 以普通用户运行时同样只提供混合代理；无权限时也应检查启动日志，不能以“launchd 已安装”判断 TUN 已工作。
 
 Tailscale、其他 VPN、已有系统代理和 IPv6 路由可能影响实际路径。共存时需在目标机器上分别验证代理出口、内网访问和连接来源。当前版本的 macOS 验证覆盖真实内核的 mixed 代理、连接控制、配置检查及重启恢复；未将 macOS TUN、Tailscale 共存或家庭透明接管当作已经真机验收的功能。
+完整的部署形态与平台能力矩阵（含 TUN 授权方式、系统代理、jail 与网关边界）见[部署形态与平台能力对照](platform-capabilities.md)。
 
 ## 从 Linux 家庭网关迁移
 

@@ -18,9 +18,8 @@ import (
 )
 
 type managerReady struct {
-	Address               string `json:"address"`
-	Session               string `json:"session"`
-	TunNeedsAuthorization bool   `json:"tun_needs_authorization"`
+	Address string `json:"address"`
+	Session string `json:"session"`
 }
 
 type managerProcess struct {

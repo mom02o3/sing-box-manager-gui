@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -144,4 +145,50 @@ func (pm *ProcessManager) stopProcess(id processIdentity) error {
 		time.Sleep(25 * time.Millisecond)
 	}
 	return fmt.Errorf("sing-box 停止超时")
+}
+
+// processAlive 只判断 PID 是否仍存在；对其他用户的进程（EPERM）同样视为存活。
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func waitProcessExit(pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if !processAlive(pid) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// terminateTunCore 用当前权限直接终止 TUN 内核。Linux 助手以请求用户身份运行内核，
+// 这里通常成功；macOS 的 root 内核返回 EPERM，交给提权兜底。
+func terminateTunCore(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	}
+	if waitProcessExit(pid, 3*time.Second) {
+		return nil
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	if waitProcessExit(pid, 2*time.Second) {
+		return nil
+	}
+	return fmt.Errorf("进程 %d 未响应终止信号", pid)
 }

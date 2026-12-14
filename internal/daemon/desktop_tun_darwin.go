@@ -41,3 +41,13 @@ func (r *tunCoreRunner) command(config string) (*exec.Cmd, error) {
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + r.dir, "TMPDIR=" + r.dir}
 	return cmd, nil
 }
+
+// tunCoreCommandLine 读取目标进程的命令行，供停止助手校验它确实是授权助手的内核。
+// 只有提权后的助手会调用它；/bin/ps 对 root 进程同样可读。
+func tunCoreCommandLine(pid int) (string, error) {
+	out, err := exec.Command("/bin/ps", "-p", fmt.Sprint(pid), "-o", "command=").Output()
+	if err != nil {
+		return "", fmt.Errorf("无法读取进程 %d 的命令行: %w", pid, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}

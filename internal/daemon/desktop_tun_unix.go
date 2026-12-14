@@ -7,11 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -146,9 +148,8 @@ func (s *unixTunSession) start(config []byte, log *os.File) (int, error) {
 	return s.request(tunStart, config, log)
 }
 
-func (s *unixTunSession) pid() int {
-	pid, _ := s.request(tunStat, nil, nil)
-	return pid
+func (s *unixTunSession) pid() (int, error) {
+	return s.request(tunStat, nil, nil)
 }
 
 func (s *unixTunSession) stop() error {
@@ -210,6 +211,85 @@ func RunDesktopTunHelper(args []string) error {
 	runner := &tunCoreRunner{dir: dir, binary: binaryPath, dataDir: args[2], uid: uid, gid: peer.gid}
 	defer runner.stop()
 	return runner.serve(conn)
+}
+
+// tunCoreCommandPattern 匹配授权助手自己创建的私有内核布局：
+// /tmp/sbm-tun-core-XXXX/sing-box run -c /tmp/sbm-tun-core-XXXX/config.json
+var tunCoreCommandPattern = regexp.MustCompile(`^(?:\S*/)?sbm-tun-core-\S+/sing-box run -c (?:\S*/)?sbm-tun-core-\S+/config\.json$`)
+
+// verifyTunCorePid 核实 PID 仍是授权助手创建的内核，供普通权限的终止路径使用。
+// 助手的私有目录布局由 tunCoreCommandPattern 唯一确定，PID 复用后无法通过校验。
+func verifyTunCorePid(pid int) bool {
+	if pid <= 1 {
+		return false
+	}
+	command, err := tunCoreCommandLine(pid)
+	return err == nil && tunCoreCommandPattern.MatchString(command)
+}
+
+// stopDesktopTunElevated 在授权会话失效后再次申请系统授权，终止遗留的 TUN 内核。
+// 助手的 PID 和身份都来自上一次授权，无法用普通信号处理。
+func stopDesktopTunElevated(kernelPath string, pid int) error {
+	if pid <= 1 {
+		return fmt.Errorf("无效的 TUN 内核进程")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// kernelPath 只用于界面提示，助手以进程命令行作为唯一信任依据。
+	if kernelPath == "" {
+		return fmt.Errorf("缺少内核路径")
+	}
+	cmd := tunElevationCommand(executable, "--internal-desktop-tun-stop", strconv.Itoa(pid))
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(diagnostic.String())
+		if detail == "" {
+			detail = err.Error()
+		}
+		return tunElevationError(err, detail)
+	}
+	return nil
+}
+
+// RunDesktopTunStopHelper is started by the desktop's OS authorization dialog to
+// stop a TUN core whose authorization session was lost. It only ever signals a
+// process whose command line matches the private layout this helper creates.
+func RunDesktopTunStopHelper(args []string) error {
+	if os.Geteuid() != 0 || len(args) != 1 {
+		return fmt.Errorf("桌面 TUN 停止助手需要系统授权")
+	}
+	pid, err := strconv.Atoi(args[0])
+	if err != nil || pid <= 1 {
+		return fmt.Errorf("无效的桌面 TUN 内核进程")
+	}
+	command, err := tunCoreCommandLine(pid)
+	if err != nil {
+		return err
+	}
+	if !tunCoreCommandPattern.MatchString(command) {
+		return fmt.Errorf("进程 %d 不是已授权的 TUN 内核", pid)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	defer proc.Release()
+	if err := proc.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	if waitProcessExit(pid, 5*time.Second) {
+		return nil
+	}
+	if err := proc.Kill(); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	if waitProcessExit(pid, 2*time.Second) {
+		return nil
+	}
+	return fmt.Errorf("TUN 内核 %d 未响应终止信号", pid)
 }
 
 func copyApprovedTunCore(source, destination, digest string) error {

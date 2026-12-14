@@ -18,14 +18,14 @@ import (
 
 // SingBoxConfig sing-box 配置结构
 type SingBoxConfig struct {
-	Log          *LogConfig          `json:"log,omitempty"`
-	DNS          *DNSConfig          `json:"dns,omitempty"`
-	NTP          *NTPConfig          `json:"ntp,omitempty"`
-	Inbounds     []Inbound           `json:"inbounds,omitempty"`
-	Outbounds    []Outbound          `json:"outbounds"`
-	Route        *RouteConfig        `json:"route,omitempty"`
-	Experimental *ExperimentalConfig `json:"experimental,omitempty"`
-	NetworkNamespaces []NetworkNamespace `json:"network_namespaces,omitempty"`
+	Log               *LogConfig          `json:"log,omitempty"`
+	DNS               *DNSConfig          `json:"dns,omitempty"`
+	NTP               *NTPConfig          `json:"ntp,omitempty"`
+	Inbounds          []Inbound           `json:"inbounds,omitempty"`
+	Outbounds         []Outbound          `json:"outbounds"`
+	Route             *RouteConfig        `json:"route,omitempty"`
+	Experimental      *ExperimentalConfig `json:"experimental,omitempty"`
+	NetworkNamespaces []NetworkNamespace  `json:"network_namespaces,omitempty"`
 }
 
 // NetworkNamespace 附加到已存在的网络命名空间（sing-box 1.14 的 type: "default"）。
@@ -187,6 +187,9 @@ type ConfigBuilder struct {
 	proxyRedirects map[string]string
 
 	windowsDesktopTun bool
+	// desktopTun 是桌面会话内的 TUN 开关：桌面模式不读 settings.TunEnabled，
+	// 由管理器按运行时状态显式打开，避免把 TUN 变成持久化设置。
+	desktopTun    bool
 	jailNetnsPath string
 }
 
@@ -194,6 +197,12 @@ type ConfigBuilder struct {
 // The process manager checks permissions before using it.
 func (b *ConfigBuilder) WithWindowsDesktopTun() *ConfigBuilder {
 	b.windowsDesktopTun = true
+	return b
+}
+
+// WithDesktopTun 打开桌面会话内的 TUN 入站；关闭时生成的配置不含宿主 tun。
+func (b *ConfigBuilder) WithDesktopTun(enabled bool) *ConfigBuilder {
+	b.desktopTun = enabled
 	return b
 }
 
@@ -519,7 +528,8 @@ func (b *ConfigBuilder) buildInbounds() []Inbound {
 		inbounds[0].SniffOverrideDestination = true
 	}
 
-	if !b.dnsBypass() && (b.settings.TunEnabled || b.settings.DeploymentRole == "gateway") {
+	tunEnabled := b.settings.TunEnabled || b.desktopTun
+	if !b.dnsBypass() && (tunEnabled || b.settings.DeploymentRole == "gateway") {
 		tunInbound := standaloneTunInbound(b.profile)
 		if b.settings.DeploymentRole == "gateway" {
 			tunInbound.InterfaceName = "sbm-tun"

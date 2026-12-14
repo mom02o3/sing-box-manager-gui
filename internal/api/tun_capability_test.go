@@ -58,8 +58,8 @@ func TestKernelInfoReportsTunCapability(t *testing.T) {
 	}
 }
 
-// 界面置灰只是提示：保存入口必须自己拒绝，否则备份恢复或直接改数据文件仍能写入。
-func TestSaveSettingsRejectsTunWithoutPermission(t *testing.T) {
+// 服务部署保留 TUN 意图：无权限时保存成功，但响应必须说明当前没有生效。
+func TestSaveSettingsKeepsTunIntentWithoutPermission(t *testing.T) {
 	s := testServer(t)
 	s.tunCapability = func() tuncap.Capability { return tunUnavailable() }
 	cookie := setup(t, s)
@@ -74,18 +74,26 @@ func TestSaveSettingsRejectsTunWithoutPermission(t *testing.T) {
 	settings.AutoApply = false
 	settings.TunEnabled = true
 	response := request(s, "PUT", "/api/settings", settings, cookie, "")
-	if response.Code != 400 {
-		t.Fatalf("无权限时仍保存了 TUN: %d %s", response.Code, response.Body.String())
+	if response.Code != 200 {
+		t.Fatalf("无权限时无法保存 TUN 意图: %d %s", response.Code, response.Body.String())
 	}
 	if !strings.Contains(response.Body.String(), "CAP_NET_ADMIN") {
-		t.Fatalf("拒绝理由没有说明缺什么权限: %s", response.Body.String())
+		t.Fatalf("降级说明没有提到缺什么权限: %s", response.Body.String())
 	}
-	if s.store.GetSettings().TunEnabled {
-		t.Fatal("被拒绝的请求仍改写了已保存设置")
+	saved := s.store.GetSettings()
+	if !saved.TunEnabled {
+		t.Fatal("无权限时清掉了已保存的 TUN 意图")
+	}
+	// 保存意图必须同时开启内核自动启动，否则重启后没有进程按意图拉起内核。
+	if !saved.AutoStartSingBox {
+		t.Fatal("保存 TUN 意图时没有开启内核自动启动")
+	}
+	if s.tunDegradedReason(saved) == "" {
+		t.Fatal("没有报告 TUN 降级原因")
 	}
 }
 
-// 网关角色下 TUN 由辅助服务按自身能力创建，不能被管理器进程的权限拦住。
+// 网关角色下 TUN 由辅助服务按自身能力创建，不能被管理器进程的权限影响。
 func TestGatewayTunStateIgnoresLocalCapability(t *testing.T) {
 	s := testServer(t)
 	s.tunCapability = func() tuncap.Capability { return tunUnavailable() }
@@ -93,25 +101,25 @@ func TestGatewayTunStateIgnoresLocalCapability(t *testing.T) {
 	gatewaySettings := s.store.GetSettings()
 	gatewaySettings.DeploymentRole = "gateway"
 	gatewaySettings.TunEnabled = true
-	if err := s.requireTunCapability(gatewaySettings); err != nil {
-		t.Fatalf("网关角色被本地 TUN 权限误拦: %v", err)
+	if warning := s.tunCapabilityWarning(gatewaySettings); warning != "" {
+		t.Fatalf("网关角色被本地 TUN 权限误判为降级: %s", warning)
 	}
 
 	desktopSettings := s.store.GetSettings()
 	desktopSettings.DeploymentRole = "desktop"
 	desktopSettings.TunEnabled = true
-	if err := s.requireTunCapability(desktopSettings); err == nil {
-		t.Fatal("单机模式没有权限时仍允许开启 TUN")
+	if warning := s.tunCapabilityWarning(desktopSettings); !strings.Contains(warning, "CAP_NET_ADMIN") {
+		t.Fatalf("单机模式没有给出降级说明: %q", warning)
 	}
 
 	desktopSettings.TunEnabled = false
-	if err := s.requireTunCapability(desktopSettings); err != nil {
-		t.Fatalf("关闭 TUN 时不应被权限拦住: %v", err)
+	if warning := s.tunCapabilityWarning(desktopSettings); warning != "" {
+		t.Fatalf("关闭 TUN 时不该出现降级提示: %s", warning)
 	}
 }
 
-// 网关页保存整份设置：切回单机时同样不能存下无权限的 TUN 组合，网关角色本身则不受影响。
-func TestGatewaySettingsSaveRespectsTunCapability(t *testing.T) {
+// 网关页保存整份设置：切回单机时保留 TUN 意图并给出降级说明，角色本身照常保存。
+func TestGatewaySettingsSaveKeepsTunIntent(t *testing.T) {
 	s, _, _ := prepareGateway(t)
 	s.tunCapability = func() tuncap.Capability { return tunUnavailable() }
 	cookie := setup(t, s)
@@ -126,11 +134,11 @@ func TestGatewaySettingsSaveRespectsTunCapability(t *testing.T) {
 	desktopForm.DeploymentRole = "desktop"
 	desktopForm.TunEnabled = true
 	response := request(s, "PUT", "/api/gateway/settings", desktopForm, cookie, "")
-	if response.Code != 400 || !strings.Contains(response.Body.String(), "CAP_NET_ADMIN") {
-		t.Fatalf("切回单机时存下了无权限的 TUN: %d %s", response.Code, response.Body.String())
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "CAP_NET_ADMIN") {
+		t.Fatalf("切回单机时没有保留 TUN 意图或缺少降级说明: %d %s", response.Code, response.Body.String())
 	}
-	if s.store.GetSettings().DeploymentRole != "gateway" {
-		t.Fatal("被拒绝的角色切换仍写入了设置")
+	if s.store.GetSettings().DeploymentRole != "desktop" {
+		t.Fatal("角色切换没有保存")
 	}
 }
 
@@ -150,8 +158,8 @@ func TestSaveSettingsAcceptsTunWithPermission(t *testing.T) {
 	}
 }
 
-// 应用入口是最后一道闸门，旧数据或恢复点带来的 tun_enabled 必须在这里拦住。
-func TestApplyRejectsTunWithoutPermission(t *testing.T) {
+// 无权限时不阻止应用：渲染阶段按 mixed 降级，已应用配置里不能留下 tun 入站。
+func TestApplyDegradesTunWithoutPermission(t *testing.T) {
 	s := testServer(t)
 	s.tunCapability = func() tuncap.Capability { return tunUnavailable() }
 	settings := s.store.GetSettings()
@@ -159,9 +167,23 @@ func TestApplyRejectsTunWithoutPermission(t *testing.T) {
 	if err := s.store.UpdateSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	err := s.applyManagedConfig()
-	if err == nil || !strings.Contains(err.Error(), "CAP_NET_ADMIN") {
-		t.Fatalf("应用入口没有因缺少 TUN 权限失败: %v", err)
+	p := &fakeProcess{path: filepath.Join(s.store.GetDataDir(), "generated/config.json")}
+	s.processManager = p
+	if err := os.MkdirAll(filepath.Dir(p.path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyManagedConfig(); err != nil {
+		t.Fatalf("无 TUN 权限时应用配置失败: %v", err)
+	}
+	raw, err := os.ReadFile(p.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.applies != 1 || hasTunInbound(raw) {
+		t.Fatalf("降级后的配置仍带 tun 入站: applies=%d config=%s", p.applies, raw)
+	}
+	if !s.store.GetSettings().TunEnabled {
+		t.Fatal("降级时清掉了 TUN 意图")
 	}
 }
 
@@ -222,7 +244,9 @@ func TestConfigPatchApplyRefusesTunWithoutPermission(t *testing.T) {
 	if err := s.store.UpdateSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	status, err := s.applyConfigPatch([]byte(`{"inbounds":[],"outbounds":[]}`), storage.ConfigPatch{}, storage.ConfigPatch{})
+	// 补丁候选自带 tun 入站时仍然要拒绝：它不是按当前能力渲染出来的配置。
+	candidate := []byte(`{"inbounds":[{"type":"tun","tag":"tun-in"}],"outbounds":[]}`)
+	status, err := s.applyConfigPatch(candidate, storage.ConfigPatch{}, storage.ConfigPatch{})
 	if status != 400 || err == nil || !strings.Contains(err.Error(), "CAP_NET_ADMIN") {
 		t.Fatalf("补丁发布没有因缺少 TUN 权限失败: status=%d err=%v", status, err)
 	}

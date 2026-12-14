@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -48,4 +50,15 @@ func (r *tunCoreRunner) command(config string) (*exec.Cmd, error) {
 		AmbientCaps: []uintptr{unix.CAP_NET_ADMIN, unix.CAP_NET_RAW},
 	}
 	return cmd, nil
+}
+
+// tunCoreCommandLine 读取目标进程的命令行，供停止助手校验它确实是授权助手的内核。
+// 只有提权后的助手会调用它，因此不受权限限制。
+func tunCoreCommandLine(pid int) (string, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return "", fmt.Errorf("无法读取进程 %d 的命令行: %w", pid, err)
+	}
+	parts := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+	return strings.Join(parts, " "), nil
 }

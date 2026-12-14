@@ -10,9 +10,11 @@
 | Linux | 家庭接入 `gateway` + `access_mode=dns` | DNS 分流旁路：独立 LAN DNS，限定 FakeIP 目标的 TCP / UDP TProxy；终端默认网关不变 |
 | Linux | 家庭接入 `gateway` + `access_mode=full` | 完整网关接管：独立 LAN DNS、TUN + auto_route + auto_redirect；终端默认网关指向本机 |
 
-单机 TUN 需要当前进程或内核二进制具备创建虚拟网卡的权限。Linux 可使用 root、systemd 的 `AmbientCapabilities=CAP_NET_ADMIN`，或给内核加上文件能力（`sudo setcap cap_net_admin,cap_net_raw+ep <数据目录>/bin/sing-box`）。内核升级会替换 `bin/sing-box`，需要重新执行 setcap。macOS 需要 root。Windows 可通过[桌面应用授权后使用 TUN](../desktop/README.md#windows-tun)，CLI 继续提供 mixed 代理。
+单机 TUN 需要当前进程或内核二进制具备创建虚拟网卡的权限。Linux 可使用 root、**系统级** systemd 单元的 `AmbientCapabilities=CAP_NET_ADMIN`，或给内核加上文件能力（`sudo setcap cap_net_admin,cap_net_raw+ep <数据目录>/bin/sing-box`）。内置的「安装后台守护」生成的是用户级单元（`systemctl --user`）或 launchd LaunchAgent，无法申请 capability，只有给内核补上文件能力后 TUN 才可用；Windows 通过[桌面应用授权后使用 TUN](../desktop/README.md#tun-是会话内开关)，CLI 只提供 mixed 代理。完整的部署形态 / 平台能力矩阵见[部署形态与平台能力对照](platform-capabilities.md)。
 
-权限不足时，管理器会限制 TUN 配置的保存、应用和启动。CLI 会在启动时关闭无法使用的 TUN 设置并尝试重建已应用的配置。桌面应用会保留已有配置，等待用户授权或关闭 TUN。参见 [Linux 和 macOS 桌面授权](../desktop/README.md#linux-和-macos-tun)。
+服务部署保留 TUN 意图：`tun_enabled` 是持久设置，保存 TUN 时自动开启内核自动启动，服务重启后按意图恢复。当前进程暂时没有权限时，管理器按混合代理降级运行，并在设置页和 `/api/kernel/info` 的 `tun_degraded` 中说明原因；权限恢复后重新应用配置即自动生效。桌面应用的 TUN 是会话内开关，不读也不写该设置：每次启动都从关闭开始，需要时从设置页或托盘打开（会跳过 TUN 的那次授权同样在打开时请求），关闭时即使授权会话已失效也会重新授权结束遗留内核。
+
+内核升级会替换 `bin/sing-box`：旧内核带文件能力时管理器会把能力复制到新内核；没有 `CAP_SETFCAP`（非 root）时更新会失败并提示重新执行 setcap，而不是让 TUN 静默失效。以 root 运行过一次再改用用户级服务会留下 root 属主的数据目录，此时管理器直接报错并给出 `chown` 命令。
 
 旧数据升级至 schema 2，未配置部署角色时保持单机，保留 TUN、mixed、订阅和规则。既有 `gateway` 的空 `access_mode` 归一化为 `full`，不会静默切换为 DNS 旁路；系统为 Linux 不会自动选择或启用家庭接管。macOS 可离线预览 Linux 草案，不能执行网关系统操作。数据目录仍是一个实例的边界，配置固定在 `generated/config.json`，内核固定在 `bin/sing-box`；API 不接受任意可执行程序或写文件路径。不同实例必须使用不同数据目录和端口。
 

@@ -81,7 +81,7 @@ func newTrayMenu(p *desktopPanel) *mygo.Menu {
 	}
 	var controls []*mygo.MenuItem
 	var tun, systemProxy *mygo.MenuItem
-	var tunKnown bool
+	var tunOperable bool
 	var proxyStatus desktopSystemProxyResult
 	var revision atomic.Uint64
 	var busy bool // Accessed only on the main thread.
@@ -93,7 +93,7 @@ func newTrayMenu(p *desktopPanel) *mygo.Menu {
 		for _, item := range controls {
 			item.SetEnabled(!value)
 		}
-		tun.SetEnabled(!value && tunKnown)
+		tun.SetEnabled(!value && tunOperable)
 		systemProxy.SetEnabled(!value && (proxyStatus.RestorePending || proxyStatus.Enabled || proxyStatus.Available && proxyStatus.Address != ""))
 	}
 	client := &http.Client{
@@ -209,12 +209,13 @@ func newTrayMenu(p *desktopPanel) *mygo.Menu {
 					return
 				}
 				if tunErr == nil {
-					tunKnown = true
+					// 不可用且无法申请授权时置灰：点了只会得到一句失败提示。
+					tunOperable = tunStatus.Enabled || tunStatus.Available || tunStatus.CanAuthorize
 					if tun.IsChecked() != tunStatus.Enabled {
 						tun.SetChecked(tunStatus.Enabled)
 					}
-					if !tun.IsEnabled() {
-						tun.SetEnabled(true)
+					if tun.IsEnabled() != (!busy && tunOperable) {
+						tun.SetEnabled(!busy && tunOperable)
 					}
 				}
 				if proxyErr == nil {

@@ -66,11 +66,7 @@ func run() error {
 				showStartupError(err)
 				return
 			}
-			initialPath := ""
-			if ready.TunNeedsAuthorization {
-				initialPath = "/settings"
-			}
-			mygo.RunOnMain(func() { panel.start(origin, ready.Session, initialPath) })
+			mygo.RunOnMain(func() { panel.start(origin, ready.Session, "") })
 		}()
 	})
 	// 托盘可用时，面板关闭后应用继续在托盘运行；没有托盘就没有其他入口，直接退出。

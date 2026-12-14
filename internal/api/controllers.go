@@ -7,6 +7,8 @@ import (
 
 type processController interface {
 	ApplyConfig([]byte) error
+	// StoreConfig 只校验并落盘配置，不改变运行中的进程（桌面 TUN 先落盘再停内核）。
+	StoreConfig([]byte) error
 	RestoreConfig([]byte) error
 	CheckConfig([]byte) error
 	Version() (string, error)

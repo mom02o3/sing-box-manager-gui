@@ -73,10 +73,23 @@ func buildPublishedConfig(b *builder.ConfigBuilder, data *storage.AppData) (stri
 
 func (s *Server) dataBuilder(data *storage.AppData, preview bool) *builder.ConfigBuilder {
 	settings := data.Settings
+	// 桌面 TUN 是会话内开关：不读持久化的 tun_enabled，只按运行时状态生成。
+	if s.desktop && settings != nil && settings.TunEnabled {
+		masked := *settings
+		masked.TunEnabled = false
+		settings = &masked
+	}
+	// 服务部署有 TUN 意图但没有权限时按 mixed 降级运行，保留设置等待权限恢复。
+	if settings != nil && !s.desktop && settings.TunEnabled && s.tunDegradedReason(settings) != "" {
+		degraded := *settings
+		degraded.TunEnabled = false
+		settings = &degraded
+	}
 	b := builder.NewConfigBuilder(settings, data.EnabledNodes(), data.Filters, data.Rules, data.RuleGroups).
 		WithPlatform(s.platform).WithCustomRuleSets(data.CustomRuleSets)
 	if s.desktop {
 		b.WithWindowsDesktopTun()
+		b.WithDesktopTun(s.desktopTun.Load())
 	}
 	// jail 开启且持有者就绪时，把 jail-tun 建在持有者的网络命名空间里。
 	if manager := s.jailManager(); manager != nil {
@@ -99,10 +112,7 @@ func (s *Server) applyManagedConfig() error {
 	if err := s.requireGatewayState(data.Settings); err != nil {
 		return err
 	}
-	// 内核没有权限建 TUN 时提前失败，避免写入一个必然启动失败的配置再回滚。
-	if err := s.requireTunCapability(data.Settings); err != nil {
-		return err
-	}
+	// 无 TUN 权限时不阻止应用：渲染阶段已按 mixed 降级，界面会说明原因。
 	candidate, err := s.buildData(data, false)
 	if err != nil {
 		return err
@@ -181,16 +191,18 @@ func (s *Server) saveGatewaySettings(c *gin.Context) {
 			return
 		}
 	}
-	// 角色切回单机时同样受 TUN 能力约束，避免存下一个必然无法应用的组合。
-	if err := s.requireTunCapability(&settings); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
+	// 角色切回单机时保留 TUN 意图：无权限时按 mixed 降级运行，并在响应里说明原因。
+	keepTunIntent(old, &settings)
+	tunWarning := s.tunCapabilityWarning(&settings)
 	if err := s.store.UpdateSettings(&settings); err != nil {
 		c.JSON(500, gin.H{"error": "保存失败"})
 		return
 	}
-	c.JSON(200, gin.H{"data": settings, "message": "部署草案已保存；检查并应用后才会生效"})
+	response := gin.H{"data": settings, "message": "部署草案已保存；检查并应用后才会生效"}
+	if tunWarning != "" {
+		response["warning"] = tunWarning
+	}
+	c.JSON(200, response)
 }
 func (s *Server) candidateSettings(c *gin.Context) (*storage.Settings, error) {
 	settings := s.store.GetSettings()

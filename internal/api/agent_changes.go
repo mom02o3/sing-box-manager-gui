@@ -888,8 +888,8 @@ func (s *Server) applyChangeset(id, actor, tokenID, key string, confirmSeconds i
 			return nil, false, agentFail(409, "gateway_not_ready", "%s", logger.Redact(err.Error()))
 		}
 	}
-	// 候选配置同样按当前进程的 TUN 能力把关，避免 Agent 写入内核无法启动的配置。
-	if err := s.requireTunCapability(cand.Settings); err != nil {
+	// 渲染阶段已按当前能力降级；候选仍带宿主 tun（例如补丁写入）会让内核启动失败。
+	if err := s.tunConfigRejected(cand.Settings, []byte(raw)); err != nil {
 		return nil, false, agentFail(409, "tun_unavailable", "%s", logger.Redact(err.Error()))
 	}
 	applied, existed, err := s.readAppliedConfig()

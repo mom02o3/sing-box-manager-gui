@@ -63,6 +63,11 @@ func ReplaceBinary(candidate, target string) (func() error, error) {
 		return nil, err
 	}
 	defer os.Remove(staged)
+	// 旧内核若带 CAP_NET_ADMIN 等文件能力，必须一并复制到新文件与备份；
+	// 无法复制时直接放弃更新，而不是让 TUN 静默失效后才在健康检查里失败。
+	if err := preserveFileCapability(target, staged); err != nil {
+		return nil, fmt.Errorf("无法保留内核文件能力（%v）；请以 root 运行更新，或更新后执行 %s", err, SetcapHint(target))
+	}
 	backup := target + ".previous"
 	existed := false
 	if _, err := os.Stat(target); err == nil {
@@ -72,6 +77,9 @@ func ReplaceBinary(candidate, target string) (func() error, error) {
 			return nil, fmt.Errorf("备份内核失败: %w", err)
 		}
 		defer os.Remove(old)
+		if err := preserveFileCapability(target, old); err != nil {
+			return nil, fmt.Errorf("无法保留回滚内核的文件能力（%v）；请以 root 运行更新，或更新后执行 %s", err, SetcapHint(target))
+		}
 		if err := fileutil.Rename(old, backup); err != nil {
 			return nil, err
 		}
@@ -90,6 +98,9 @@ func ReplaceBinary(candidate, target string) (func() error, error) {
 			return err
 		}
 		defer os.Remove(restored)
+		if err := preserveFileCapability(backup, restored); err != nil {
+			return fmt.Errorf("恢复内核文件能力失败: %w", err)
+		}
 		if err := fileutil.Rename(restored, target); err != nil {
 			return err
 		}

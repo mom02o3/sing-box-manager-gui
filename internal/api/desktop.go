@@ -14,23 +14,6 @@ import (
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
 
-// DesktopTunNeedsAuthorization opens the authorization control for an existing TUN setup.
-func (s *Server) DesktopTunNeedsAuthorization() bool {
-	if !s.desktop {
-		return false
-	}
-	capability := s.tunCap()
-	if capability.Available || !capability.CanAuthorize {
-		return false
-	}
-	settings := s.store.GetSettings()
-	if settings.TunEnabled {
-		return true
-	}
-	raw, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
-	return err == nil && hasTunInbound(raw)
-}
-
 func (s *Server) authorizeDesktopTun(c *gin.Context) {
 	manager, ok := s.processManager.(*daemon.ProcessManager)
 	if !ok {
@@ -50,11 +33,10 @@ func (s *Server) authorizeDesktopTun(c *gin.Context) {
 		return
 	}
 	response := gin.H{"message": "TUN 已获得系统授权"}
-	settings := s.store.GetSettings()
-	raw, err := os.ReadFile(s.resolvePath(settings.ConfigPath))
-	if err == nil && hasTunInbound(raw) {
+	// 授权前已打开 TUN、但内核因缺少授权没能启动时，这里补一次启动。
+	if s.desktopTun.Load() && !s.processManager.IsRunning() {
 		if err := s.startInstalledDesktopCore(); err != nil {
-			response["warning"] = fmt.Sprintf("已获得授权，启动已应用的 TUN 配置失败: %v", err)
+			response["warning"] = fmt.Sprintf("已获得授权，但启动 TUN 内核失败: %v", err)
 		}
 	}
 	c.JSON(200, response)
@@ -86,6 +68,10 @@ func (s *Server) startInstalledDesktopCore() error {
 	}
 	if s.processManager.IsRunning() {
 		return nil
+	}
+	// 桌面模式每次启动都不带 TUN：剥离上一次会话遗留在已应用配置里的 tun 入站。
+	if err := s.reconcileDesktopTun(); err != nil {
+		return err
 	}
 	previousJail := s.jailEnabled()
 	// 先按当前设置对账 jail 持有者（开启时创建，关闭时停持有者并清理 pid 文件）。

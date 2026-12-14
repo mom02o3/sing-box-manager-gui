@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -281,9 +282,8 @@ func (s *windowsTunSession) readPID() (int, error) {
 	return parseWindowsTunPID(result)
 }
 
-func (s *windowsTunSession) pid() int {
-	pid, _ := s.request(tunStat)
-	return pid
+func (s *windowsTunSession) pid() (int, error) {
+	return s.request(tunStat)
 }
 
 func (s *windowsTunSession) stop() error {
@@ -300,4 +300,115 @@ func (s *windowsTunSession) close() {
 			_ = windows.CloseHandle(s.helper)
 		}
 	})
+}
+
+// stopDesktopTunElevated 在授权会话失效后再次请求 UAC，终止遗留的 TUN 内核。
+func stopDesktopTunElevated(_ string, pid int) error {
+	if pid <= 1 {
+		return fmt.Errorf("无效的 TUN 内核进程")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return runElevatedWindowsTunStop(executable, pid)
+}
+
+func runElevatedWindowsTunStop(executable string, pid int) error {
+	file, err := windows.UTF16PtrFromString(executable)
+	if err != nil {
+		return err
+	}
+	info := tunShellExecuteInfo{
+		Mask: 0x00000040 | 0x00000100 | 0x00000400, // NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
+		Verb: windows.StringToUTF16Ptr("runas"), File: file,
+		Parameters: windows.StringToUTF16Ptr("--internal-desktop-tun-stop " + strconv.Itoa(pid)),
+		Directory:  windows.StringToUTF16Ptr(filepath.Dir(executable)), Show: windows.SW_HIDE,
+	}
+	info.Size = uint32(unsafe.Sizeof(info))
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	err = windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
+	if err != nil && !errors.Is(err, syscall.Errno(windows.S_FALSE)) {
+		return fmt.Errorf("无法初始化 Windows 授权: %w", err)
+	}
+	defer windows.CoUninitialize()
+	ok, _, err := shellExecuteTun.Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		if errors.Is(err, windows.ERROR_CANCELLED) {
+			return fmt.Errorf("已取消 Windows 管理员授权")
+		}
+		return fmt.Errorf("无法启动 Windows TUN 停止助手: %w", err)
+	}
+	if info.Process == 0 {
+		return fmt.Errorf("Windows 未返回停止助手的进程句柄")
+	}
+	defer windows.CloseHandle(info.Process)
+	if _, err := windows.WaitForSingleObject(info.Process, 60000); err != nil {
+		return err
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.Process, &code); err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("管理员助手未能停止 TUN 内核（退出码 %d）", code)
+	}
+	return nil
+}
+
+// RunDesktopTunStopHelper 由 UAC 启动，只终止布局符合授权助手的 sing-box 进程。
+func RunDesktopTunStopHelper(args []string) error {
+	if len(args) != 1 || !windows.GetCurrentProcessToken().IsElevated() {
+		return fmt.Errorf("桌面 TUN 停止助手需要 Windows 管理员授权")
+	}
+	pid, err := strconv.Atoi(args[0])
+	if err != nil || pid <= 1 {
+		return fmt.Errorf("无效的桌面 TUN 内核进程")
+	}
+	if !isWindowsTunCore(uint32(pid)) {
+		return fmt.Errorf("进程 %d 不是已授权的 TUN 内核", pid)
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(handle)
+	if err := windows.TerminateProcess(handle, 0); err != nil {
+		return err
+	}
+	if _, err := windows.WaitForSingleObject(handle, 5000); err != nil {
+		return err
+	}
+	return nil
+}
+
+// isWindowsTunCore 要求目标进程位于授权助手创建的 %SystemRoot%\Temp\sbm-tun-* 目录。
+func isWindowsTunCore(pid uint32) bool {
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(handle)
+	buf := make([]uint16, windows.MAX_PATH)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(handle, 0, &buf[0], &size); err != nil {
+		return false
+	}
+	path := strings.ToLower(windows.UTF16ToString(buf[:size]))
+	systemDir, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return false
+	}
+	prefix := strings.ToLower(filepath.Join(systemDir, "Temp")) + `\sbm-tun-`
+	return strings.HasPrefix(path, prefix) && strings.HasSuffix(path, `\sing-box.exe`)
+}
+
+// verifyTunCorePid 核实 PID 仍是授权助手创建的内核；无权限查询时返回 false，
+// 由提权助手（UAC）重新校验后处理。
+func verifyTunCorePid(pid int) bool {
+	if pid <= 1 {
+		return false
+	}
+	return isWindowsTunCore(uint32(pid))
 }

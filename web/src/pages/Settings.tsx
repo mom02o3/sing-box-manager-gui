@@ -40,7 +40,8 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import type { Settings as SettingsType, HostEntry } from '../store';
-import { daemonApi, kernelApi, settingsApi } from '../api';
+import { daemonApi, desktopTunApi, kernelApi, settingsApi } from '../api';
+import type { DesktopTunState } from '../api';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import PanelPreferences from '../components/PanelPreferences';
@@ -108,6 +109,8 @@ interface KernelInfo {
   os: string;
   arch: string;
   tun?: TunCapability;
+  // 服务部署下 TUN 意图未生效的原因（无权限时按 mixed 降级运行）。
+  tun_degraded?: string;
 }
 
 interface DownloadProgress {
@@ -134,6 +137,9 @@ export default function Settings() {
   // 内核相关状态
   const [kernelInfo, setKernelInfo] = useState<KernelInfo | null>(null);
   const [requestingTunAuthorization, setRequestingTunAuthorization] = useState(false);
+  // 桌面 TUN 是会话内开关：状态只来自 /desktop/tun，不写进设置表单。
+  const [tunState, setTunState] = useState<DesktopTunState | null>(null);
+  const [tunBusy, setTunBusy] = useState(false);
   const [releases, setReleases] = useState<GithubRelease[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<string>('');
   const [showDownloadModal, setShowDownloadModal] = useState(false);
@@ -166,6 +172,13 @@ export default function Settings() {
     }
   }, []);
 
+  const fetchTunState = useCallback(async () => {
+    try {
+      setTunState(await desktopTunApi.status());
+    } catch {
+      // 探测失败时保留上一次结果，避免把仍然生效的 TUN 显示成关闭。
+    }
+  }, []);
   const fetchKernelInfo = useCallback(async () => {
     try {
       const res = await kernelApi.getInfo();
@@ -180,8 +193,11 @@ export default function Settings() {
     if (!desktop) fetchDaemonStatus();
     fetchKernelInfo();
     fetchSystemHosts();
-    if (desktop) void fetchJailInfo();
-  }, [desktop, fetchSettings, fetchKernelInfo, fetchJailInfo]);
+    if (desktop) {
+      void fetchJailInfo();
+      void fetchTunState();
+    }
+  }, [desktop, fetchSettings, fetchKernelInfo, fetchJailInfo, fetchTunState]);
 
   useEffect(() => {
     if (settings) {
@@ -190,29 +206,18 @@ export default function Settings() {
     }
   }, [settings]);
 
-  // 能力探测确认无法建 TUN 时，本地表单同步为关闭，避免把一个必然失败的值提交上去。
-  // 探测请求本身失败（没有 tun 字段）时保持用户设置不动。
-  useEffect(() => {
-    if (desktop || !kernelInfo?.tun || kernelInfo.tun.available) return;
-    setFormData((current) => (current && current.tun_enabled && current.deployment_role !== 'gateway'
-      ? { ...current, tun_enabled: false }
-      : current));
-    // settings 也要作为依赖：内核信息可能先于设置返回，否则表单加载后会再次带上已置灰的 TUN。
-  }, [desktop, kernelInfo, settings]);
+  // 托盘切换 TUN 后重新读取权威状态，不再复用事件里的布尔值。
 
   useEffect(() => {
     if (!desktop) return;
-    const syncTrayTun = (event: Event) => {
-      const enabled: unknown = (event as CustomEvent).detail;
-      if (typeof enabled !== 'boolean') return;
-      setFormData((current) => current && { ...current, tun_enabled: enabled });
-      // 托盘切换已经由后端落盘，基准同步更新，避免在设置页误报"未保存"。
-      setSavedSettings((current) => current && { ...current, tun_enabled: enabled });
+    const syncTrayTun = () => {
+      // 托盘切换由后端权威落盘，这里重新读取状态而不是复用事件里的布尔值。
+      void fetchTunState();
       void fetchKernelInfo();
     };
     window.addEventListener('sbm:desktop-tun-changed', syncTrayTun);
     return () => window.removeEventListener('sbm:desktop-tun-changed', syncTrayTun);
-  }, [desktop, fetchKernelInfo]);
+  }, [desktop, fetchKernelInfo, fetchTunState]);
 
   useEffect(() => {
     return () => {
@@ -222,13 +227,9 @@ export default function Settings() {
     };
   }, []);
 
-  // 能力探测把 TUN 强制置灰时，基准同样按关闭计算：这不是用户改动，不该提示未保存。
-  const tunForcedOff = !desktop && !!kernelInfo?.tun && !kernelInfo.tun.available
-    && savedSettings?.deployment_role !== 'gateway';
-  const baseline = useMemo(
-    () => (savedSettings && tunForcedOff ? { ...savedSettings, tun_enabled: false } : savedSettings),
-    [savedSettings, tunForcedOff]
-  );
+  // 服务部署保留 TUN 意图：无权限时后端按 mixed 降级运行并给出原因，
+  // 界面不再把表单改成关闭，否则一次打开页面就会清掉用户的设置。
+  const baseline = savedSettings;
   const changedKeys = useMemo(
     () => (formData && baseline ? changedSettingKeys(formData, baseline) : []),
     [formData, baseline]
@@ -387,14 +388,18 @@ export default function Settings() {
     try {
       await updateSettings({
         ...formData,
-        tun_enabled: formData.tun_enabled && (desktop || kernelInfo?.tun?.available === true),
+        // 桌面 TUN 是会话内开关，设置表单只透传已保存的值（后端原样保留）。
+        tun_enabled: !!formData.tun_enabled,
         // jail 只在 Linux 桌面可用：确认不可用时按关闭提交；能力探测失败时保持原值，
         // 避免一次无关的保存把已开启的 jail 关掉（后端守卫仍会在不可用模式强制为 false）。
         jail_netns: jailInfo === null
           ? !!formData.jail_netns
           : (desktop && jailInfo.available === true ? !!formData.jail_netns : false),
       });
-      if (desktop) void fetchJailInfo();
+      if (desktop) {
+        void fetchJailInfo();
+        void fetchTunState();
+      }
       toast.success('设置已持久化保存');
       return true;
     } catch (error) {
@@ -424,11 +429,29 @@ export default function Settings() {
     try {
       await kernelApi.authorizeDesktopTun();
       await fetchKernelInfo();
+      await fetchTunState();
       toast.success('已获得 TUN 权限');
     } catch (error) {
       toast.info(errorMessage(error, '无法请求系统授权'));
     } finally {
       setRequestingTunAuthorization(false);
+    }
+  };
+
+  // 桌面 TUN 开关直接调用运行时接口：不进设置表单，也不产生“未保存”状态。
+  const handleDesktopTun = async (enabled: boolean) => {
+    if (tunBusy) return;
+    setTunBusy(true);
+    try {
+      const next = await desktopTunApi.setEnabled(enabled);
+      setTunState(next);
+      await fetchKernelInfo();
+      toast.success(next.enabled ? 'TUN 已开启' : 'TUN 已关闭');
+    } catch (error) {
+      toast.error(errorMessage(error, '切换 TUN 模式失败'));
+      await fetchTunState();
+    } finally {
+      setTunBusy(false);
     }
   };
 
@@ -541,8 +564,35 @@ export default function Settings() {
 
   const tunCapability = kernelInfo?.tun;
   const tunAvailable = tunCapability?.available === true;
-  const canRequestTunAuthorization = desktop && !tunAvailable && tunCapability?.can_authorize === true;
-  const canDisableSavedTun = desktop && formData.tun_enabled;
+  const tunDegraded = kernelInfo?.tun_degraded || '';
+  // 桌面 TUN 的开关状态只来自运行时接口；服务部署仍以设置里的意图为准。
+  const tunEnabled = desktop
+    ? tunState?.enabled === true
+    : (formData.deployment_role === 'gateway'
+      ? formData.gateway?.access_mode !== 'dns'
+      : !!formData.tun_enabled);
+  const tunCanAuthorize = desktop && tunState?.can_authorize === true;
+  // 不可用时禁用：已开启仍可点击（关闭需要重新授权），否则必须先能申请授权。
+  const tunSwitchDisabled = desktop
+    ? tunControlsBusy || tunBusy || tunState === null || (!tunEnabled && !tunState.available && !tunCanAuthorize)
+    : tunControlsBusy || formData.deployment_role === 'gateway' || !tunAvailable;
+  const tunDescription = requestingTunAuthorization
+    ? '正在处理 TUN 授权，请稍候…'
+    : tunBusy
+      ? '正在切换 TUN 模式，请稍候…'
+      : formData.deployment_role === 'gateway'
+        ? formData.gateway?.access_mode === 'dns'
+          ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
+          : '完整网关接管已激活，由系统网络接管流水线统一调度'
+        : desktop
+          ? tunState?.enabled
+            ? '已创建 TUN 虚拟网卡接管全局 IP 流量；仅本次运行有效，重启后关闭'
+            : tunState?.available
+              ? '开启后接管全局 IP 流量；状态不写入设置，重启后自动关闭'
+              : tunState?.reason || tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'
+          : tunAvailable
+            ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
+            : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡';
 
   return (
     <div className="space-y-6">
@@ -798,22 +848,28 @@ export default function Settings() {
               <div className="min-w-0">
                 <p className="font-mono text-xs font-semibold text-zinc-200">TUN 虚拟网卡模式</p>
                 <p className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed" aria-live="polite">
-                  {requestingTunAuthorization ? '正在处理 TUN 授权，请稍候…'
-                    : saving && changedKeys.includes('tun_enabled') ? '正在保存 TUN 设置，请稍候…'
-                      : formData.deployment_role === 'gateway'
-                        ? formData.gateway?.access_mode === 'dns'
-                          ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
-                          : '完整网关接管已激活，由系统网络接管流水线统一调度'
-                        : tunAvailable
-                          ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
-                          : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'}
+                  {tunDescription}
                 </p>
-                {formData.deployment_role !== 'gateway' && !tunAvailable && !canRequestTunAuthorization && (
+                {desktop && tunState?.orphan && (
                   <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
-                    {tunCapability?.hint || '以 root 运行管理器，或为该内核补足创建 TUN 的权限后再开启'}
+                    TUN 内核仍在运行，但授权会话已失效；关闭时会重新请求系统授权。
                   </p>
                 )}
-                {canRequestTunAuthorization && (
+                {desktop && !tunEnabled && !tunState?.available && tunState?.hint && (
+                  <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
+                    {tunState.hint}
+                  </p>
+                )}
+                {!desktop && formData.deployment_role !== 'gateway' && (
+                  <p className="font-mono text-[10px] text-amber-800 dark:text-amber-400 mt-1 leading-relaxed break-all">
+                    {tunDegraded
+                      ? `TUN 未生效：${tunDegraded}；当前以 mixed 代理运行，部分流量可能不经过代理。`
+                      : tunAvailable
+                        ? 'TUN 设置会随服务重启恢复；保存 TUN 时自动开启内核自动启动。'
+                        : tunCapability?.hint || '以 root 运行管理器，或为该内核补足创建 TUN 的权限后再开启'}
+                  </p>
+                )}
+                {tunCanAuthorize && (
                   <Button
                     size="sm"
                     variant="flat"
@@ -829,9 +885,15 @@ export default function Settings() {
               <Switch
                 size="sm"
                 aria-label="TUN 虚拟网卡模式"
-                isDisabled={tunControlsBusy || formData.deployment_role === 'gateway' || (!tunAvailable && !canDisableSavedTun)}
-                isSelected={formData.deployment_role === 'gateway' ? formData.gateway?.access_mode !== 'dns' : formData.tun_enabled && (tunAvailable || desktop)}
-                onValueChange={(enabled) => setFormData({ ...formData, tun_enabled: enabled })}
+                isDisabled={tunSwitchDisabled}
+                isSelected={tunEnabled}
+                onValueChange={(enabled) => {
+                  if (desktop) {
+                    void handleDesktopTun(enabled);
+                    return;
+                  }
+                  setFormData({ ...formData, tun_enabled: enabled });
+                }}
                 classNames={{
                   wrapper: 'group-data-[selected=true]:bg-[#ff5722]',
                 }}
@@ -1284,7 +1346,10 @@ export default function Settings() {
           </div>
           <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <p className="font-mono text-xs text-zinc-400 max-w-xl leading-relaxed">
-              安装系统级服务（systemd / launchd）可使 sbm 进程常驻系统后台，终端会话关闭后依然维持网关与 Web 控制台工作，并在异常退出时自动自愈拉起。
+              安装后台服务（systemd user / launchd LaunchAgent）可使 sbm 进程常驻，终端会话关闭后仍然维持 Web 控制台工作，并在异常退出时自动拉起。
+              <span className="block mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                该服务以当前用户身份运行，无法创建 TUN 虚拟网卡；需要 TUN 时请给内核补足 CAP_NET_ADMIN（Linux setcap）或改用系统级服务。
+              </span>
             </p>
             <div className="flex items-center gap-2 shrink-0">
               {daemonStatus?.installed ? (

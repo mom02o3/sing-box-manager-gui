@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -50,10 +51,13 @@ func generateRandomSecret(length int) string {
 
 // Server API 服务器
 type Server struct {
-	platform          string
-	desktop           bool
-	desktopStopping   bool              // guarded by operationMu
-	desktopProxy      desktopProxyState // guarded by operationMu
+	platform        string
+	desktop         bool
+	desktopStopping bool              // guarded by operationMu
+	desktopProxy    desktopProxyState // guarded by operationMu
+	// desktopTun 是桌面会话内的 TUN 开关：不落设置，每次启动都从关闭开始。
+	// 用原子值是因为配置预览/差异接口会在 operationMu 之外读取它。
+	desktopTun        atomic.Bool
 	gateway           gatewayController
 	writeMu           sync.Mutex
 	auth              *authManager
@@ -830,17 +834,41 @@ func tunUnavailableError(capability tuncap.Capability) error {
 	return fmt.Errorf("无法启用 TUN：%s；%s", reason, capability.Hint)
 }
 
-// requireTunCapability 在保存与应用两个入口统一把关。
+// tunDegradedReason 报告「有 TUN 意图但当前进程无权限」的原因。
+// 服务部署保留意图、按 mixed 降级运行，因此这里只用于提示，不阻止保存。
 // 网关角色的 TUN 由辅助服务按自己的能力创建，不受管理器进程权限影响。
-func (s *Server) requireTunCapability(settings *storage.Settings) error {
-	if settings == nil || !settings.TunEnabled || settings.DeploymentRole == "gateway" {
-		return nil
+func (s *Server) tunDegradedReason(settings *storage.Settings) string {
+	if s.desktop || settings == nil || !settings.TunEnabled || settings.DeploymentRole == "gateway" {
+		return ""
 	}
 	capability := s.tunCap()
 	if capability.Available {
-		return nil
+		return ""
 	}
-	return tunUnavailableError(capability)
+	if capability.Reason == "" {
+		return "当前进程无法创建 TUN 虚拟网卡"
+	}
+	return capability.Reason
+}
+
+// tunCapabilityWarning 把降级原因整理成可直接展示的提示；空字符串表示配置可生效。
+func (s *Server) tunCapabilityWarning(settings *storage.Settings) string {
+	reason := s.tunDegradedReason(settings)
+	if reason == "" {
+		return ""
+	}
+	return fmt.Sprintf("已保存 TUN 设置，但当前进程无法创建 TUN（%s）；内核按 mixed 代理运行，具备权限后自动生效", reason)
+}
+
+// keepTunIntent 在服务部署下保存 TUN 意图时同时开启内核自动启动，
+// 否则重启后不会有进程按该意图拉起内核。
+func keepTunIntent(previous, next *storage.Settings) {
+	if next == nil || previous == nil || next.DeploymentRole == "gateway" {
+		return
+	}
+	if next.TunEnabled && !previous.TunEnabled {
+		next.AutoStartSingBox = true
+	}
 }
 
 func (s *Server) updateSettings(c *gin.Context) {
@@ -859,6 +887,11 @@ func (s *Server) updateSettings(c *gin.Context) {
 	settings.AutoStartSingBox = previous.AutoStartSingBox
 	if s.desktop {
 		settings.WebPort = previous.WebPort
+		// 桌面 TUN 是会话内开关：设置表单不读也不写它，避免清掉服务部署保存的意图。
+		settings.TunEnabled = previous.TunEnabled
+	} else {
+		// 保存 TUN 意图时同时开启内核自动启动，重启后才会按意图拉起。
+		keepTunIntent(previous, &settings)
 	}
 	// jail 只在 Linux 桌面可用；其他模式不报错，直接按关闭处理（存储守卫同样会强制为 false）。
 	if !s.jailAvailable() {
@@ -876,11 +909,8 @@ func (s *Server) updateSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	// 界面按能力置灰只是提示：备份恢复或直接修改数据文件都会走到这里。
-	if err := s.requireTunCapability(&settings); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
+	// 无权限时保留意图并按 mixed 降级运行，只在响应里说明原因。
+	tunWarning := s.tunCapabilityWarning(&settings)
 	// 控制密钥与 mixed 的 LAN 开关独立，避免切换访问范围时覆盖凭据。
 	if settings.ClashAPIPort > 0 && settings.ClashAPISecret == "" {
 		settings.ClashAPISecret = generateRandomSecret(32)
@@ -922,7 +952,12 @@ func (s *Server) updateSettings(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": settings, "message": "更新成功"})
+	response := gin.H{"data": settings, "message": "更新成功"}
+	if tunWarning != "" {
+		response["message"] = "TUN 设置已保存，但当前未生效"
+		response["warning"] = tunWarning
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (s *Server) updateCoreAutoStart(c *gin.Context) {
@@ -1769,12 +1804,15 @@ func (s *Server) deleteManualNode(c *gin.Context) {
 // ==================== 内核管理 API ====================
 
 // getKernelInfo 同时返回内核信息与当前进程的 TUN 能力，供设置页判定按钮可用性。
+// tun_degraded 说明服务部署下 TUN 意图为何没有生效，界面据此显示告警。
 func (s *Server) getKernelInfo(c *gin.Context) {
 	info := s.kernelManager.GetInfo(s.processManager.Version)
-	c.JSON(http.StatusOK, gin.H{"data": struct {
+	data := struct {
 		*kernel.KernelInfo
-		Tun tuncap.Capability `json:"tun"`
-	}{KernelInfo: info, Tun: s.tunCap()}})
+		Tun         tuncap.Capability `json:"tun"`
+		TunDegraded string            `json:"tun_degraded,omitempty"`
+	}{KernelInfo: info, Tun: s.tunCap(), TunDegraded: s.tunDegradedReason(s.store.GetSettings())}
+	c.JSON(http.StatusOK, gin.H{"data": data})
 }
 
 func (s *Server) getKernelReleases(c *gin.Context) {

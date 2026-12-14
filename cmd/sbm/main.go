@@ -73,6 +73,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--internal-desktop-tun-stop" {
+		if err := daemon.RunDesktopTunStopHelper(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// 路由器内存有限：未显式设置 GOMEMLIMIT 时给运行时软上限，订阅解析等峰值后更积极回收。
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(96 << 20)
@@ -148,6 +155,10 @@ func run(desktop bool) error {
 	if err != nil {
 		return err
 	}
+	// 数据目录属于其他用户时先给出可执行的修复建议（root 与用户级服务混用的常见后果）。
+	if err := daemon.CheckDataDirOwner(dataDir); err != nil {
+		return err
+	}
 	lock, err := daemon.AcquireInstanceLock(dataDir)
 	if err != nil {
 		return err
@@ -177,16 +188,12 @@ func run(desktop bool) error {
 		return fmt.Errorf("初始化存储失败: %w", err)
 	}
 	desktopTunAuthorization := desktop && (runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin")
-	// 桌面版保留设置，等待用户授权。CLI 沿用权限归一化。
+	// 服务部署保留 TUN 意图：权限不足时按 mixed 降级运行并告警，权限恢复后自动生效。
+	// 桌面模式不读持久化 TUN 状态，启动时由 api.reconcileDesktopTun 剥离 tun 入站。
 	if !desktopTunAuthorization {
 		if capability := tuncap.Detect(kernel.BinaryPath(dataDir)); !capability.Available {
 			if settings := store.GetSettings(); settings.TunEnabled && settings.DeploymentRole != "gateway" {
-				settings.TunEnabled = false
-				if err := store.UpdateSettings(settings); err != nil {
-					logger.Printf("关闭无法生效的 TUN 设置失败: %v", err)
-				} else {
-					logger.Printf("当前进程无法创建 TUN（%s），已关闭 TUN 设置。%s", capability.Reason, capability.Hint)
-				}
+				logger.Printf("当前进程无法创建 TUN（%s），本次以 mixed 代理降级运行；具备权限后自动恢复。%s", capability.Reason, capability.Hint)
 			}
 		}
 	}
@@ -312,11 +319,11 @@ func run(desktop bool) error {
 	}()
 	if desktop {
 		// stdout is a private bootstrap pipe, never a log file or a WebView URL.
+		// 桌面启动不再带 TUN，因此也不再在启动流程里要求授权。
 		ready := struct {
-			Address               string `json:"address"`
-			Session               string `json:"session"`
-			TunNeedsAuthorization bool   `json:"tun_needs_authorization,omitempty"`
-		}{Address: addr, Session: desktopSession, TunNeedsAuthorization: server.DesktopTunNeedsAuthorization()}
+			Address string `json:"address"`
+			Session string `json:"session"`
+		}{Address: addr, Session: desktopSession}
 		if err := json.NewEncoder(bootstrap).Encode(ready); err != nil {
 			return err
 		}

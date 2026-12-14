@@ -14,8 +14,11 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// desktopTunResult 与 /api/desktop/tun 的响应保持一致；旧字段缺失时按可用处理。
 type desktopTunResult struct {
-	Enabled bool `json:"enabled"`
+	Enabled      bool `json:"enabled"`
+	Available    bool `json:"available"`
+	CanAuthorize bool `json:"can_authorize"`
 }
 
 var desktopTunClient = &http.Client{

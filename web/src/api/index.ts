@@ -213,6 +213,21 @@ export const desktopSystemProxyApi = {
   setEnabled: async (enabled: boolean) => (await api.put<DesktopSystemProxyStatus>('/desktop/system-proxy', { enabled })).data,
 };
 
+// 桌面会话内的 TUN 开关：不写进设置，每次启动都从关闭开始。
+export interface DesktopTunState {
+  enabled: boolean;
+  available: boolean;
+  can_authorize?: boolean;
+  orphan?: boolean;
+  reason?: string;
+  hint?: string;
+}
+
+export const desktopTunApi = {
+  status: async (signal?: AbortSignal) => (await api.get<DesktopTunState>('/desktop/tun', { signal })).data,
+  setEnabled: async (enabled: boolean) =>
+    (await api.put<DesktopTunState>('/desktop/tun', { enabled }, { timeout: 155000 })).data,
+};
 export const kernelApi = {
   authorizeDesktopTun: () => api.post('/desktop/tun/authorize', {}, { timeout: 155000 }),
   getDesktopJail: () => api.get('/desktop/jail'),

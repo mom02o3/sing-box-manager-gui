@@ -35,7 +35,8 @@ type processIdentity struct {
 	Config     string `json:"config"`
 	Directory  string `json:"directory"`
 	ConfigHash string `json:"config_hash,omitempty"`
-	desktopTun bool
+	// desktopTun 标记由系统授权助手启动的内核：它只有授权会话能停止，普通信号会失败。
+	DesktopTun bool `json:"desktop_tun,omitempty"`
 }
 
 // ProcessManager 的 opMu 覆盖完整生命周期/应用事务，mu 仅保护进程状态。
@@ -53,6 +54,10 @@ type ProcessManager struct {
 	versionOut                                string
 
 	tunSession desktopTunSession // guarded by opMu
+	// tunVerify 缓存“该 PID 仍是授权助手创建的 TUN 内核”的核实结果，
+	// 避免状态轮询每次都读取进程参数。用独立互斥锁：matches() 会在 RLock 下调用。
+	tunVerifyMu sync.Mutex
+	tunVerify   tunVerifyState
 	// jail 持有者与开关：仅 Linux 桌面应用会构造持有者，其他模式保持 nil，不碰 per-uid 的 jail pid 文件。
 	jail        *JailNetns // guarded by opMu
 	jailEnabled bool       // guarded by opMu
@@ -128,8 +133,21 @@ func (pm *ProcessManager) matches(id processIdentity) bool {
 	if id.PID <= 0 {
 		return false
 	}
-	if id.desktopTun {
-		return pm.tunSession != nil && pm.tunSession.pid() == id.PID
+	if id.DesktopTun {
+		// TUN 内核以系统授权身份运行，普通用户读不到它的工作目录，
+		// 只能按 PID 存活 + 助手私有命令行布局核实，避免误认复用后的 PID。
+		if !processAlive(id.PID) {
+			return false
+		}
+		if pm.tunSession == nil {
+			return pm.verifiedTunCore(id.PID)
+		}
+		pid, err := pm.tunSession.pid()
+		if err != nil {
+			// 会话抖动时不能把仍在接管流量的内核当成没运行。
+			return true
+		}
+		return pid == id.PID
 	}
 	live, err := pm.inspect(id.PID)
 	return err == nil && id.matches(live)
@@ -144,6 +162,22 @@ func (pm *ProcessManager) recoverProcess() {
 	if json.Unmarshal(raw, &saved) != nil {
 		// 兼容旧整数 PID，但必须重新验证全部实例参数。
 		saved.PID, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+	// 授权助手启动的内核无法用普通信号停止：先核实它确实是助手创建的内核，
+	// 保留身份让状态如实报告，并由关闭流程走提权兜底。
+	if saved.DesktopTun && pm.desktop {
+		if processAlive(saved.PID) && pm.expected(saved) && verifyTunCorePid(saved.PID) {
+			pm.mu.Lock()
+			pm.identity = saved
+			pm.mu.Unlock()
+			logger.Printf("发现上一会话遗留的 TUN 内核（PID %d），等待关闭或重新授权", saved.PID)
+			return
+		}
+		// 进程已退出或 PID 已被复用：清掉记录，避免对无关进程发信号。
+		if err := os.Remove(pm.pidFile); err != nil && !os.IsNotExist(err) {
+			logger.Printf("删除过期的 TUN 内核身份失败: %v", err)
+		}
+		return
 	}
 	live, err := pm.inspect(saved.PID)
 	live.ConfigHash = saved.ConfigHash
@@ -280,12 +314,17 @@ func (pm *ProcessManager) start() error {
 			return err
 		}
 		hash := sha256.Sum256(raw)
-		pm.mu.Lock()
-		pm.identity = processIdentity{
+		id := processIdentity{
 			PID: pid, Created: time.Now().UnixNano(), Executable: pm.singboxPath,
-			Config: pm.configPath, Directory: pm.dataDir, ConfigHash: hex.EncodeToString(hash[:]), desktopTun: true,
+			Config: pm.configPath, Directory: pm.dataDir, ConfigHash: hex.EncodeToString(hash[:]), DesktopTun: true,
 		}
+		pm.mu.Lock()
+		pm.identity = id
 		pm.mu.Unlock()
+		// 身份文件用于跨会话报告和停止遗留内核，写失败不影响已授权的内核。
+		if err := pm.saveIdentity(id); err != nil {
+			logger.Printf("保存 TUN 内核身份失败: %v", err)
+		}
 		return nil
 	}
 	cmd.Stdout = output
@@ -328,12 +367,9 @@ func (pm *ProcessManager) stop() error {
 	if id.PID == 0 {
 		return nil
 	}
-	if id.desktopTun && pm.tunSession != nil {
-		if err := pm.tunSession.stop(); err != nil {
-			return err
-		}
-		pm.clearIdentity(id)
-		return nil
+	if id.DesktopTun {
+		// TUN 内核由系统授权助手持有，普通信号无法终止。
+		return pm.stopDesktopTunCore(id)
 	}
 	if !pm.matches(id) {
 		pm.clearIdentity(id)
@@ -502,6 +538,84 @@ func (pm *ProcessManager) ApplyConfigAndStart(raw []byte) error {
 // RestoreConfig 恢复发布前的配置，保留发布时写入的上一版本。
 func (pm *ProcessManager) RestoreConfig(raw []byte) error {
 	return pm.applyConfig(raw, false, false)
+}
+
+// StoreConfig 只校验并原子落盘配置，不改变运行中的进程。
+// 关闭桌面 TUN 需要「先落盘再停进程」：停止失败也不能把带 tun 的配置写回去。
+func (pm *ProcessManager) StoreConfig(raw []byte) error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	return pm.storeConfig(raw)
+}
+
+func (pm *ProcessManager) storeConfig(raw []byte) error {
+	if err := pm.checkCandidate(pm.singboxPath, raw); err != nil {
+		return err
+	}
+	old, err := os.ReadFile(pm.configPath)
+	existed := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if existed {
+		if err := atomicWrite(pm.configPath+".previous", old, 0600); err != nil {
+			return fmt.Errorf("备份配置失败: %w", err)
+		}
+	}
+	if err := atomicWrite(pm.configPath, raw, 0600); err != nil {
+		if existed {
+			return errors.Join(err, atomicWrite(pm.configPath, old, 0600))
+		}
+		removeErr := os.Remove(pm.configPath)
+		if os.IsNotExist(removeErr) {
+			removeErr = nil
+		}
+		return errors.Join(err, removeErr)
+	}
+	return nil
+}
+
+// DesktopTunRunning 报告授权助手的 TUN 内核是否真的在运行，
+// 以及当前是否已失去停止它所需的授权会话（orphan）。
+func (pm *ProcessManager) DesktopTunRunning() (running, orphan bool) {
+	pm.opMu.RLock()
+	defer pm.opMu.RUnlock()
+	id := pm.currentIdentity()
+	if id.PID <= 0 || !id.DesktopTun {
+		return false, false
+	}
+	if pm.tunSession != nil {
+		// 会话还在：以助手报告的 PID 为准；会话抖动时不抹掉运行状态。
+		if pid, err := pm.tunSession.pid(); err == nil {
+			return pid == id.PID && pid > 0, false
+		}
+		return processAlive(id.PID), false
+	}
+	// 会话已丢失：只有确认该 PID 仍是授权助手创建的内核才认为它在运行。
+	if !pm.verifiedTunCore(id.PID) {
+		return false, false
+	}
+	return true, true
+}
+
+// tunVerifyState 缓存一次 PID 核实结果；PID 复用后残留的身份不能继续生效。
+type tunVerifyState struct {
+	pid   int
+	at    time.Time
+	alive bool
+}
+
+// verifiedTunCore 核实 PID 仍是授权助手创建的 TUN 内核（参数布局由助手私有目录决定）。
+// 结果缓存数秒，避免状态轮询频繁读取进程参数。
+func (pm *ProcessManager) verifiedTunCore(pid int) bool {
+	pm.tunVerifyMu.Lock()
+	defer pm.tunVerifyMu.Unlock()
+	if pm.tunVerify.pid == pid && time.Since(pm.tunVerify.at) < 5*time.Second {
+		return pm.tunVerify.alive
+	}
+	alive := processAlive(pid) && verifyTunCorePid(pid)
+	pm.tunVerify = tunVerifyState{pid: pid, at: time.Now(), alive: alive}
+	return alive
 }
 
 func (pm *ProcessManager) applyConfig(raw []byte, backup, startStopped bool) error {
@@ -747,7 +861,7 @@ func (pm *ProcessManager) Version() (string, error) {
 func (pm *ProcessManager) InstallKernel(candidate string) error {
 	pm.opMu.Lock()
 	defer pm.opMu.Unlock()
-	if pm.tunSession != nil && pm.running() && pm.currentIdentity().desktopTun {
+	if pm.tunSession != nil && pm.running() && pm.currentIdentity().DesktopTun {
 		return fmt.Errorf("请先停止已授权的 TUN 内核，更新内核后重新授权")
 	}
 	if pm.running() && !pm.expected(pm.currentIdentity()) {
@@ -764,6 +878,7 @@ func (pm *ProcessManager) InstallKernel(candidate string) error {
 		return err
 	}
 	wasRunning := pm.running()
+	capsBefore := kernel.HasFileCapability(pm.singboxPath)
 	if wasRunning {
 		if err := pm.stop(); err != nil {
 			return err
@@ -779,6 +894,19 @@ func (pm *ProcessManager) InstallKernel(candidate string) error {
 			return errors.Join(err, recovery)
 		}
 		return err
+	}
+	// setcap 的 TUN 权限属于文件本身：新内核没能保留时不能按带 tun 的配置启动，
+	// 否则健康检查失败会以“新内核未通过检查”的形式误导用户。
+	if capsBefore && !kernel.HasFileCapability(pm.singboxPath) {
+		restoreErr := rollback()
+		recovery := error(nil)
+		if wasRunning {
+			recovery = pm.start()
+			if recovery == nil {
+				recovery = pm.healthy()
+			}
+		}
+		return errors.Join(fmt.Errorf("新内核未能保留 CAP_NET_ADMIN 文件能力，已恢复旧内核；请以 root 运行更新，或更新后执行 %s", kernel.SetcapHint(pm.singboxPath)), restoreErr, recovery)
 	}
 	if pm.tunSession != nil {
 		pm.tunSession.close()
