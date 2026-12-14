@@ -8,8 +8,9 @@
 - 不提交真实个人姓名、非公开邮箱、私人域名、实际内网地址或其他能识别个人或本机环境的信息。公开项目资料和明确虚构的测试数据可以保留。
 - 不提交令牌、密码、私钥、带凭据的 URL 或仅供本机使用的配置。文档、日志、导出文件与截图同样适用；截图需检查可见内容，不能只靠文本搜索。
 - `UID 1000`、回环地址、`~/.local/bin` 等通用技术值不属于敏感信息，无需因此删除。
+- 提交身份统一：所有提交（包括创建、修订和合并）必须使用与当前仓库配置一致的统一身份 `Anonymous Contributor <anonymous-contributor@example.invalid>`，即本仓库 `.git/config` 中的 `user.name` 与 `user.email`。创建提交前先用 `git config user.name` 和 `git config user.email` 核对，不一致时先修正本机 Git 配置，或在本次提交命令中显式指定，如 `git -c user.name='Anonymous Contributor' -c user.email='anonymous-contributor@example.invalid' commit ...`；不得改用个人真实姓名、个人邮箱、系统默认身份或其他设备的配置。修订旧提交时如原提交作者或提交者与统一身份不一致，须用 `--reset-author` 按统一身份重置并复查完整差异。统一身份如需变更，须先更新本条规则并说明原因，再修改配置。
 
-普通提交前运行 `git diff --cached --name-status`、`git diff --cached` 和 `git diff --cached --check`，检查文件名、暂存差异和格式；另行检查提交说明和无法从差异中读取的文件。修订提交时还要检查最终提交相对其父提交的完整差异（例如普通单父提交可用 `git diff --cached HEAD^`），不能只看本次暂存改动。不要把无关文件加入暂存区。
+普通提交前运行 `git diff --cached --name-status`、`git diff --cached` 和 `git diff --cached --check`，检查文件名、暂存差异和格式；另行核对将使用的提交身份（见上），并检查提交说明和无法从差异中读取的文件。修订提交时还要检查最终提交相对其父提交的完整差异（例如普通单父提交可用 `git diff --cached HEAD^`），不能只看本次暂存改动。不要把无关文件加入暂存区。
 
 ## 格式化要求
 
