@@ -24,6 +24,7 @@ const jailPlatformSupported = true
 
 // jailDisabledMarker 是 jail-run 用来区分“已在桌面应用中关闭”和“sbm 未运行”的标记。
 func jailDisabledMarker() string { return filepath.Join(jailRuntimeDir(), "sbm-jail.disabled") }
+
 // jailRuntimeDir 与 jail-run 的约定一致：优先 $XDG_RUNTIME_DIR，否则 /run/user/<uid>。
 func jailRuntimeDir() string {
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
