@@ -59,8 +59,11 @@ func TestWindowsTunHelperStartsStopsAndRelaysKernelOutput(t *testing.T) {
 	defer output.Close()
 	config := []byte(`{"inbounds":[{"type":"tun"}],"emit_log":true,"password":"fixture"}`)
 	launched, err := session.start(config, output)
-	if err != nil || launched <= 0 || session.pid() != launched {
+	if err != nil {
 		t.Fatalf("TUN helper startup: pid=%d, error=%v", launched, err)
+	}
+	if current, pidErr := session.pid(); launched <= 0 || pidErr != nil || current != launched {
+		t.Fatalf("TUN helper startup: pid=%d, session pid=%d, session error=%v", launched, current, pidErr)
 	}
 	_ = output.Close() // The relay holds its own handle until the core exits.
 	line := make(chan string, 1)
@@ -76,8 +79,11 @@ func TestWindowsTunHelperStartsStopsAndRelaysKernelOutput(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("core output was not relayed")
 	}
-	if err := session.stop(); err != nil || session.pid() != 0 {
+	if err := session.stop(); err != nil {
 		t.Fatalf("TUN helper stop: %v", err)
+	}
+	if stoppedPID, pidErr := session.pid(); pidErr != nil || stoppedPID != 0 {
+		t.Fatalf("TUN helper stop: pid=%d, error=%v", stoppedPID, pidErr)
 	}
 	session.close()
 	select {
