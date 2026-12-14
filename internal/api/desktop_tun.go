@@ -36,8 +36,9 @@ func (s *Server) desktopTunState() desktopTunState {
 		CanAuthorize: !running && !capability.Available && capability.CanAuthorize,
 		Reason:       capability.Reason, Hint: capability.Hint, Orphan: orphan,
 	}
-	if state.CanAuthorize && state.Hint == "" {
-		state.Hint = "在桌面应用中请求系统授权"
+	if state.CanAuthorize {
+		// 桌面应用可以自行申请授权，平台层“需要 root”的提示对这里没有意义。
+		state.Hint = "开启时会请求系统授权"
 	}
 	return state
 }

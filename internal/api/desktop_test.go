@@ -41,7 +41,6 @@ func TestDesktopSessionAndServerOnlyRoutes(t *testing.T) {
 		{"GET", "/api/settings", "session-from-the-launcher", http.StatusOK},
 		{"GET", "/api/desktop/tun", "session-from-the-launcher", http.StatusOK},
 		{"PUT", "/api/desktop/tun", "", http.StatusUnauthorized},
-		{"POST", "/api/desktop/tun/authorize", "", http.StatusUnauthorized},
 		{"GET", "/api/gateway/status", "session-from-the-launcher", http.StatusNotFound},
 		{"GET", "/api/daemon/status", "session-from-the-launcher", http.StatusNotFound},
 		{"POST", "/api/auth/login", "", http.StatusNotFound},

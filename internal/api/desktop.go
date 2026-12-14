@@ -1,46 +1,15 @@
 package api
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/xiaobei/singbox-manager/internal/daemon"
 	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/storage"
 )
-
-func (s *Server) authorizeDesktopTun(c *gin.Context) {
-	manager, ok := s.processManager.(*daemon.ProcessManager)
-	if !ok {
-		c.JSON(400, gin.H{"error": "桌面 TUN 授权不可用"})
-		return
-	}
-	s.operationMu.Lock()
-	defer s.operationMu.Unlock()
-	if s.desktopStopping {
-		c.JSON(409, gin.H{"error": "桌面应用正在退出"})
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
-	defer cancel()
-	if err := manager.AuthorizeDesktopTun(ctx); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	response := gin.H{"message": "TUN 已获得系统授权"}
-	// 授权前已打开 TUN、但内核因缺少授权没能启动时，这里补一次启动。
-	if s.desktopTun.Load() && !s.processManager.IsRunning() {
-		if err := s.startInstalledDesktopCore(); err != nil {
-			response["warning"] = fmt.Sprintf("已获得授权，但启动 TUN 内核失败: %v", err)
-		}
-	}
-	c.JSON(200, response)
-}
 
 func NewDesktopServer(store *storage.JSONStore, processManager *daemon.ProcessManager, sbmPath string, port int, version, session string) *Server {
 	hash := sha256.Sum256([]byte(session))
@@ -48,8 +17,6 @@ func NewDesktopServer(store *storage.JSONStore, processManager *daemon.ProcessMa
 }
 
 func (s *Server) startDesktopCore() error {
-	s.operationMu.Lock()
-	defer s.operationMu.Unlock()
 	if s.desktopStopping || s.processManager.IsRunning() {
 		return nil
 	}

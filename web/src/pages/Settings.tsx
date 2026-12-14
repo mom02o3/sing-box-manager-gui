@@ -136,7 +136,6 @@ export default function Settings() {
 
   // 内核相关状态
   const [kernelInfo, setKernelInfo] = useState<KernelInfo | null>(null);
-  const [requestingTunAuthorization, setRequestingTunAuthorization] = useState(false);
   // 桌面 TUN 是会话内开关：状态只来自 /desktop/tun，不写进设置表单。
   const [tunState, setTunState] = useState<DesktopTunState | null>(null);
   const [tunBusy, setTunBusy] = useState(false);
@@ -235,7 +234,7 @@ export default function Settings() {
     [formData, baseline]
   );
   const isDirty = changedKeys.length > 0;
-  const tunControlsBusy = saving || requestingTunAuthorization;
+  const tunControlsBusy = saving;
   const changeSummary = describeChanges(changedKeys);
 
   const handleDiscard = () => {
@@ -423,21 +422,6 @@ export default function Settings() {
     return registerUnsavedChanges({ summary: `系统设置：${changeSummary}`, save: () => saveBeforeClose() });
   }, [isDirty, changeSummary]);
 
-  const handleTunAuthorization = async () => {
-    if (tunControlsBusy) return;
-    setRequestingTunAuthorization(true);
-    try {
-      await kernelApi.authorizeDesktopTun();
-      await fetchKernelInfo();
-      await fetchTunState();
-      toast.success('已获得 TUN 权限');
-    } catch (error) {
-      toast.info(errorMessage(error, '无法请求系统授权'));
-    } finally {
-      setRequestingTunAuthorization(false);
-    }
-  };
-
   // 桌面 TUN 开关直接调用运行时接口：不进设置表单，也不产生“未保存”状态。
   const handleDesktopTun = async (enabled: boolean) => {
     if (tunBusy) return;
@@ -576,23 +560,21 @@ export default function Settings() {
   const tunSwitchDisabled = desktop
     ? tunControlsBusy || tunBusy || tunState === null || (!tunEnabled && !tunState.available && !tunCanAuthorize)
     : tunControlsBusy || formData.deployment_role === 'gateway' || !tunAvailable;
-  const tunDescription = requestingTunAuthorization
-    ? '正在处理 TUN 授权，请稍候…'
-    : tunBusy
-      ? '正在切换 TUN 模式，请稍候…'
-      : formData.deployment_role === 'gateway'
-        ? formData.gateway?.access_mode === 'dns'
-          ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
-          : '完整网关接管已激活，由系统网络接管流水线统一调度'
-        : desktop
-          ? tunState?.enabled
-            ? '已创建 TUN 虚拟网卡接管全局 IP 流量；仅本次运行有效，重启后关闭'
-            : tunState?.available
-              ? '开启后接管全局 IP 流量；状态不写入设置，重启后自动关闭'
-              : tunState?.reason || tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'
-          : tunAvailable
-            ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
-            : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡';
+  const tunDescription = tunBusy
+    ? '正在切换 TUN 模式，请稍候…'
+    : formData.deployment_role === 'gateway'
+      ? formData.gateway?.access_mode === 'dns'
+        ? 'DNS 旁路模式使用限定 FakeIP 的 TProxy，不在此处激活单机 TUN'
+        : '完整网关接管已激活，由系统网络接管流水线统一调度'
+      : desktop
+        ? tunState?.enabled
+          ? '已创建 TUN 虚拟网卡接管全局 IP 流量；仅本次运行有效，重启后关闭'
+          : tunState?.available
+            ? '开启后接管全局 IP 流量，会请求系统授权；状态不写入设置，重启后自动关闭'
+            : tunState?.reason || tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡'
+        : tunAvailable
+          ? '创建 TUN 虚拟网卡接管操作系统全局 IP 流量'
+          : tunCapability?.reason || '当前进程无法创建 TUN 虚拟网卡';
 
   return (
     <div className="space-y-6">
@@ -868,18 +850,6 @@ export default function Settings() {
                         ? 'TUN 设置会随服务重启恢复；保存 TUN 时自动开启内核自动启动。'
                         : tunCapability?.hint || '以 root 运行管理器，或为该内核补足创建 TUN 的权限后再开启'}
                   </p>
-                )}
-                {tunCanAuthorize && (
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    className="mt-2"
-                    isLoading={requestingTunAuthorization}
-                    isDisabled={tunControlsBusy}
-                    onPress={handleTunAuthorization}
-                  >
-                    {kernelInfo?.os === 'windows' ? '请求 Windows 授权' : '请求系统授权'}
-                  </Button>
                 )}
               </div>
               <Switch

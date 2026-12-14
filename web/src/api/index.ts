@@ -229,7 +229,6 @@ export const desktopTunApi = {
     (await api.put<DesktopTunState>('/desktop/tun', { enabled }, { timeout: 155000 })).data,
 };
 export const kernelApi = {
-  authorizeDesktopTun: () => api.post('/desktop/tun/authorize', {}, { timeout: 155000 }),
   getDesktopJail: () => api.get('/desktop/jail'),
   getInfo: () => api.get('/kernel/info'),
   getReleases: () => api.get('/kernel/releases'),

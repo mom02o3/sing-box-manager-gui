@@ -236,7 +236,6 @@ func (s *Server) setupRoutes() {
 	})
 	{
 		if s.desktop {
-			api.POST("/desktop/tun/authorize", s.authorizeDesktopTun)
 			api.GET("/desktop/tun", s.getDesktopTun)
 			api.PUT("/desktop/tun", s.setDesktopTun)
 			api.GET("/desktop/jail", s.getDesktopJail)
