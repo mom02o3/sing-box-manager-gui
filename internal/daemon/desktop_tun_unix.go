@@ -59,7 +59,8 @@ func authorizeDesktopTun(ctx context.Context, kernel, dataDir string) (desktopTu
 	defer listener.Close()
 
 	cmd := tunElevationCommand(executable, "--internal-desktop-tun", addr.Name, kernel, dataDir,
-		hex.EncodeToString(hash.Sum(nil)), strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getpid()))
+		hex.EncodeToString(hash.Sum(nil)), strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getpid()),
+		tunBoolArg(tunDNSRuleNeeded()))
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic
 	if err := cmd.Start(); err != nil {
@@ -180,8 +181,11 @@ func tunPeer(conn *net.UnixConn) (tunCredentials, error) {
 // RunDesktopTunHelper is started by the desktop's OS authorization dialog.
 // Its only control channel is the requesting manager's private Unix socket.
 func RunDesktopTunHelper(args []string) error {
-	if os.Geteuid() != 0 || len(args) != 6 {
+	if os.Geteuid() != 0 || len(args) != 7 {
 		return fmt.Errorf("桌面 TUN 助手需要系统授权")
+	}
+	if args[6] != "0" && args[6] != "1" {
+		return fmt.Errorf("无效的桌面 TUN 授权进程")
 	}
 	uid, uidErr := strconv.Atoi(args[4])
 	pid, pidErr := strconv.Atoi(args[5])
@@ -208,6 +212,9 @@ func RunDesktopTunHelper(args []string) error {
 	if err := copyApprovedTunCore(args[1], binaryPath, args[3]); err != nil {
 		return err
 	}
+	// 首次授权顺带安装 polkit DNS 规则 (Linux, 仅对该账号生效), 使 sing-box 之后
+	// 调用 resolvectl 设置 TUN DNS 时不再逐项弹窗; macOS 无规则可装。
+	tunHelperApplySetup(args[6] == "1", uid)
 	runner := &tunCoreRunner{dir: dir, binary: binaryPath, dataDir: args[2], uid: uid, gid: peer.gid}
 	defer runner.stop()
 	return runner.serve(conn)

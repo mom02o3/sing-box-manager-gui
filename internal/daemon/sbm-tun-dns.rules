@@ -1,0 +1,17 @@
+// SingBox Manager 桌面 TUN: sing-box 以当前用户身份调用 resolvectl 为 tun0 设置 DNS,
+// systemd-resolved 对每一项 DNS 设置单独要求管理员授权, 每次开启 TUN 都会重复弹窗。
+// 安装时把 __SBM_OWNER__ 换成本次授权的账号: 只放行该账号在本地会话里的几项
+// resolve1 DNS 动作, 其它动作与其它账号都不受影响。
+polkit.addRule(function(action, subject) {
+    if (!subject.local || subject.user !== "__SBM_OWNER__") {
+        return;
+    }
+    switch (action.id) {
+    case "org.freedesktop.resolve1.set-dns-over-tls":
+    case "org.freedesktop.resolve1.set-domains":
+    case "org.freedesktop.resolve1.set-default-route":
+    case "org.freedesktop.resolve1.set-dns-servers":
+    case "org.freedesktop.resolve1.revert":
+        return polkit.Result.YES;
+    }
+});

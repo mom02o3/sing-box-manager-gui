@@ -32,6 +32,10 @@ Windows 命令行版的用法见 [Windows CLI 部署](../docs/windows.md)。
 
 打开 TUN 开关时才请求系统授权：Linux 使用 PolicyKit，需要桌面会话运行认证代理；macOS 使用系统管理员凭据对话框。授权成功后内核以 TUN 模式重启，关闭开关时恢复混合代理。
 
+Linux 首次授权时，提权助手顺带把随包分发的 PolicyKit 规则安装到 `/usr/share/polkit-1/rules.d/49-sbm-tun-dns.rules`：规则只对**本次授权的账号**、在本地会话里放行 `systemd-resolved` 的 DNS 设置动作（即 sing-box 用 `resolvectl` 配置 TUN 需要的那几项），其它账号与其它动作不受影响。之后开启 TUN 仍会按会话请求一次授权，`resolvectl` 却不再逐项弹窗。拿不到账号或安装失败只记录告警、不阻断 TUN；已有内容的规则文件视为管理员配置，助手不会覆盖，管理员可在 `/etc/polkit-1/rules.d/` 用序号更大的文件覆盖它。
+
+助手只在启动内核时补 `CAP_NET_ADMIN`、`CAP_NET_RAW`，不修改内核二进制的文件能力，因此内核更新与混合代理运行都不受影响。希望连授权都省掉时，可自行 `sudo setcap cap_net_admin,cap_net_raw+ep <数据目录>/bin/sing-box`（此后内核更新需要 root）。
+
 授权适用于当前桌面会话。Linux 内核使用当前用户和所需的网络能力。macOS 的 TUN 内核以管理员身份运行，使用本次会话的私有工作目录。退出应用会停止内核并结束授权。更新通过此入口授权的内核时，先停止内核，更新后再授权。
 
 Linux 如果已通过内核文件能力获得权限，可直接开启 TUN。参见[单机部署模式](../docs/deployment-modes.md)。

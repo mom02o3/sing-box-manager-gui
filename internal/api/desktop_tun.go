@@ -39,8 +39,22 @@ func (s *Server) desktopTunState() desktopTunState {
 	if state.CanAuthorize {
 		// 桌面应用可以自行申请授权，平台层“需要 root”的提示对这里没有意义。
 		state.Hint = "开启时会请求系统授权"
+		if s.desktopTunSetupNeeded() {
+			state.Hint = "首次开启会请求系统授权：顺带安装 DNS polkit 规则（只对当前账号生效），之后不再逐项弹窗"
+		}
+	} else if s.desktopTunSetupNeeded() {
+		// 已具备 TUN 能力 (如已 setcap) 但 DNS 规则还没装: 开启 TUN 时仍需一次授权补装。
+		state.Hint = "首次开启会请求系统授权安装 DNS polkit 规则（只对当前账号生效），之后不再逐项弹窗"
 	}
 	return state
+}
+
+// desktopTunSetupNeeded 报告 Linux 桌面是否还需要安装 DNS polkit 规则; 非桌面进程恒 false。
+func (s *Server) desktopTunSetupNeeded() bool {
+	if manager, ok := s.processManager.(*daemon.ProcessManager); ok {
+		return manager.DesktopTunSetupNeeded()
+	}
+	return false
 }
 
 // desktopTunRuntime 报告 TUN 内核是否真的在运行。
@@ -159,14 +173,23 @@ func (s *Server) desktopTunConfig() (string, error) {
 	return s.buildSettings(s.store.GetSettings(), false)
 }
 
-// prepareDesktopTun 在需要时向系统申请 TUN 授权。
+// prepareDesktopTun 在需要时向系统申请 TUN 授权。已具备 TUN 能力时通常直接放行,
+// 但若 polkit DNS 规则还没安装, 仍需一次授权让助手补装规则 (否则 sing-box 调用
+// resolvectl 设置 DNS 时会逐项弹窗); 没有这个缺口就不打扰用户。
 func (s *Server) prepareDesktopTun(ctx context.Context) error {
 	capability := s.tunCap()
-	if capability.Available {
+	manager, ok := s.processManager.(*daemon.ProcessManager)
+	if !ok {
+		if capability.Available {
+			return nil
+		}
+		return tunUnavailableError(capability)
+	}
+	ruleNeeded := manager.DesktopTunSetupNeeded()
+	if capability.Available && !ruleNeeded {
 		return nil
 	}
-	manager, ok := s.processManager.(*daemon.ProcessManager)
-	if !ok || !capability.CanAuthorize {
+	if !capability.CanAuthorize && !ruleNeeded {
 		return tunUnavailableError(capability)
 	}
 	authCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

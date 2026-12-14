@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/xiaobei/singbox-manager/internal/builder"
+	"github.com/xiaobei/singbox-manager/internal/logger"
 	"github.com/xiaobei/singbox-manager/internal/tuncap"
 )
 
@@ -18,6 +19,19 @@ const (
 	tunStop  = byte(2)
 	tunStat  = byte(3)
 )
+
+// tunDNSRuleInstallPath 是随包分发的 polkit 规则安装到的位置 (厂商目录;
+// 桌面版走「包内带文件 + 首次授权时助手安装」时也装到同一路径,
+// 管理员可在 /etc/polkit-1/rules.d 以更高序号覆盖)。
+const tunDNSRuleInstallPath = "/usr/share/polkit-1/rules.d/49-sbm-tun-dns.rules"
+
+// tunBoolArg 把布尔检测结果编码为助手的 "1"/"0" 参数。
+func tunBoolArg(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
 
 type desktopTunSession interface {
 	start(config []byte, log *os.File) (int, error)
@@ -44,20 +58,53 @@ func (pm *ProcessManager) DesktopTunCapability() tuncap.Capability {
 	return capability
 }
 
+// DesktopTunSetupNeeded 报告开启 TUN 时还缺的一次性设置:
+// polkit DNS 规则尚未安装时, sing-box 调用 resolvectl 会逐项弹出授权框。
+// 非 Linux 桌面恒为 false。
+func (pm *ProcessManager) DesktopTunSetupNeeded() bool {
+	pm.opMu.RLock()
+	defer pm.opMu.RUnlock()
+	if !pm.desktop {
+		return false
+	}
+	return tunDNSRuleNeeded()
+}
+
 func (pm *ProcessManager) AuthorizeDesktopTun(ctx context.Context) error {
 	pm.opMu.Lock()
 	defer pm.opMu.Unlock()
 	if !pm.desktop || !desktopTunAuthorizationAvailable() {
 		return fmt.Errorf("当前平台不提供此 TUN 授权方式")
 	}
-	if tuncap.DetectDesktop(pm.singboxPath).Available || pm.tunSession != nil {
+	if pm.tunSession != nil {
+		return nil
+	}
+	capable := tuncap.DetectDesktop(pm.singboxPath).Available
+	if capable && !tunDNSRuleNeeded() {
 		return nil
 	}
 	session, err := authorizeDesktopTun(ctx, pm.singboxPath, pm.dataDir)
 	if err != nil {
+		if capable {
+			// 已经能创建 TUN：这次授权只为补装 DNS 规则，装不上只是继续逐项弹窗，
+			// 不能因此挡住开启 TUN。
+			logger.Printf("未能安装 TUN DNS polkit 规则（%v），sing-box 设置系统 DNS 时仍会逐项请求授权", err)
+			return nil
+		}
 		return err
 	}
-	pm.tunSession = session
+	if !capable {
+		pm.tunSession = session
+		return nil
+	}
+	// 已具备创建 TUN 的能力（例如管理员自行 setcap）：助手只为装规则而来，
+	// 装完即结束会话，不给桌面留一个常驻 root 进程。
+	session.close()
+	if tunDNSRuleNeeded() {
+		logger.Printf("未能安装 TUN DNS polkit 规则到 %s，sing-box 设置系统 DNS 时仍会逐项请求授权", tunDNSRuleInstallPath)
+		return nil
+	}
+	logger.Printf("已安装 TUN DNS polkit 规则到 %s，sing-box 设置系统 DNS 时不再重复弹窗", tunDNSRuleInstallPath)
 	return nil
 }
 

@@ -51,3 +51,9 @@ func tunCoreCommandLine(pid int) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// tunDNSRuleNeeded 只适用于 Linux: macOS 没有 polkit/resolvectl, 恒为不需要。
+func tunDNSRuleNeeded() bool { return false }
+
+// tunHelperApplySetup 在 macOS 上无事可做 (无规则可装)。
+func tunHelperApplySetup(bool, int) {}

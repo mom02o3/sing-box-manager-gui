@@ -26,3 +26,4 @@ func RunDesktopTunStopHelper([]string) error {
 }
 
 func verifyTunCorePid(int) bool { return false }
+func tunDNSRuleNeeded() bool    { return false }

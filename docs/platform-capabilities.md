@@ -23,7 +23,7 @@
 | --- | --- | --- | --- | --- |
 | macOS 桌面（普通用户） | 可用 | `osascript` 管理员凭据对话框 | root，运行在私有 `/tmp/sbm-tun-core-*` 副本上 | 活会话 → 重新授权结束遗留内核 |
 | macOS 桌面（应用以 root 运行） | 可用 | 不需要 | root | 普通信号 |
-| Linux 桌面（无 `CAP_NET_ADMIN`） | 可用 | `pkexec` / PolicyKit（需认证代理） | **请求用户** + `AmbientCaps(CAP_NET_ADMIN, CAP_NET_RAW)` | 活会话 → 直接信号 |
+| Linux 桌面（无 `CAP_NET_ADMIN`） | 可用 | `pkexec` / PolicyKit（需认证代理）；首次授权顺带安装 DNS polkit 规则 | **请求用户** + `AmbientCaps(CAP_NET_ADMIN, CAP_NET_RAW)` | 活会话 → 直接信号 |
 | Linux 桌面（root 或内核 setcap） | 可用 | 不需要 | 管理器自身身份 | 普通信号 |
 | Windows 桌面（未提权） | 可用 | UAC（`ShellExecuteEx` + `runas`） | 管理员进程 + Job Object（`KILL_ON_JOB_CLOSE`） | 活会话 → 重新 UAC 结束遗留内核 |
 | Windows 桌面（已提权） | 可用 | 不需要 | 管理员进程 | 普通信号 |
@@ -37,6 +37,7 @@
 - 桌面 TUN 关闭顺序是「先写无 TUN 配置 → 再停内核」，停止失败不会把带 tun 的配置写回去；授权会话失效时会重新请求授权，并由提权助手校验目标进程命令行/镜像路径后结束遗留内核（`--internal-desktop-tun-stop`）。PID 复用不会误杀无关进程。
 - Linux 的 TUN 内核以请求用户身份运行，因此普通信号即可停止；macOS 是 root 进程，必须重新授权。
 - 内核升级会替换 `bin/sing-box`：管理器尝试复制 `security.capability`；没有 `CAP_SETFCAP` 时**放弃更新并提示重新 setcap**，而不是让 TUN 静默失效。桌面应用在已授权的 TUN 内核运行期间拒绝更新内核。
+- Linux 桌面首次授权时，助手顺带把随 `sbm` 二进制分发的 polkit 规则装到 `/usr/share/polkit-1/rules.d/49-sbm-tun-dns.rules`：只对**本次授权的账号**、在本地会话里放行 `org.freedesktop.resolve1.set-*` 与 `revert`（即 sing-box 调用 `resolvectl` 设置 TUN DNS 所需的动作），其它账号与动作不受影响。此后 `resolvectl` 不再逐项弹窗，但开启 TUN 仍会按会话请求一次 `pkexec`。拿不到账号或安装失败只告警、不阻断 TUN；已有内容的规则文件视为管理员配置而不被覆盖。助手不写内核文件能力（那会让内核常驻网络管理权限并让内核更新需要 root），需要省掉 `pkexec` 的用户可自行 `setcap`。
 
 ## 3. 功能矩阵
 

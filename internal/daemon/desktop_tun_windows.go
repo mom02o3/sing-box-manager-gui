@@ -412,3 +412,6 @@ func verifyTunCorePid(pid int) bool {
 	}
 	return isWindowsTunCore(uint32(pid))
 }
+
+// tunDNSRuleNeeded 只适用于 Linux: Windows 没有 polkit, 恒为不需要。
+func tunDNSRuleNeeded() bool { return false }
