@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -19,24 +24,23 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
+      - name: Setup frontend toolchain
+        uses: ./.github/actions/setup-web
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Check the tag matches the packaged version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          recorded=$(jq -r '.version' desktop/mygo.json)
+          if [[ "$tag" != "$recorded" ]]; then
+            echo "tag v$tag 与 desktop/mygo.json 的版本 $recorded 不一致" >&2
+            exit 1
+          fi
 
       - name: Build frontend
-        run: |
-          cd web
-          pnpm install --frozen-lockfile
-          pnpm run build
+        working-directory: web
+        run: pnpm run build
 
+      # 发布门禁：main 上的 CI 已跑过同样的测试，这里只作为发布前最后一道校验
       - name: Test backend
         run: go test ./...
 
@@ -83,13 +87,17 @@ jobs:
           path: dist/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 3
 
   desktop:
+    # 桌面打包最贵，等命令行包与测试通过后再跑，避免失败时白烧 5 个平台的构建
+    needs: [build]
     uses: ./.github/workflows/desktop.yml
 
   publish:
     needs: [build, desktop]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

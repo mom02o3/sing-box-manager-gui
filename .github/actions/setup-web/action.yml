@@ -1,0 +1,27 @@
+name: Setup frontend toolchain
+description: 安装 Node.js 与 pnpm（带依赖缓存），并按需安装 web 依赖
+
+inputs:
+  install:
+    description: 是否执行 pnpm install --frozen-lockfile
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 10.34.10
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: pnpm
+        cache-dependency-path: web/pnpm-lock.yaml
+
+    - name: Install frontend dependencies
+      if: ${{ inputs.install != 'false' }}
+      shell: bash
+      working-directory: web
+      run: pnpm install --frozen-lockfile

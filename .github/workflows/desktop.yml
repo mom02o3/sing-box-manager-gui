@@ -10,6 +10,7 @@ jobs:
   build:
     name: Build desktop packages
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -18,16 +19,8 @@ jobs:
           cache-dependency-path: |
             go.sum
             desktop/go.sum
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - name: Install frontend dependencies
-        run: pnpm --dir web install --frozen-lockfile
+      # 安装前端依赖即可：desktop/cmd/stage 会自行执行 web 的前端构建
+      - uses: ./.github/actions/setup-web
       - name: Install the C toolchain for jail-run
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build desktop apps with bundled sbm
@@ -41,18 +34,26 @@ jobs:
           go tool mygo build "${version_flags[@]}" \
             -platform darwin/universal,windows/amd64,windows/arm64,linux/amd64,linux/arm64 \
             -skip-dmg -skip-installer
+      - name: Cache rcodesign
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rcodesign
+          key: rcodesign-0.29.0-linux-x86_64
       - name: Sign and check the macOS bundle
         working-directory: desktop
         run: |
-          package=apple-codesign-0.29.0-x86_64-unknown-linux-musl
-          archive="$RUNNER_TEMP/$package.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$package.tar.gz"
-          printf '%s  %s\n' dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 "$archive" \
-            | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" --strip-components=1 "$package/rcodesign"
-
           signer="$RUNNER_TEMP/rcodesign"
+          if [[ ! -f "$signer" ]]; then
+            package=apple-codesign-0.29.0-x86_64-unknown-linux-musl
+            archive="$RUNNER_TEMP/$package.tar.gz"
+            curl -fsSL --retry 3 -o "$archive" \
+              "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$package.tar.gz"
+            printf '%s  %s\n' dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 "$archive" \
+              | sha256sum -c -
+            tar -xzf "$archive" -C "$RUNNER_TEMP" --strip-components=1 "$package/rcodesign"
+          fi
+          chmod +x "$signer"
+
           app='dist/darwin-universal/SingBox Manager.app'
           "$signer" sign --config-file /dev/null "$app"
           test -s "$app/Contents/_CodeSignature/CodeResources"
@@ -87,3 +88,4 @@ jobs:
           path: ${{ runner.temp }}/sbm-gui/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 3

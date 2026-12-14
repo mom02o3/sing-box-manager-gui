@@ -2,13 +2,29 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
   pull_request:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -17,30 +33,27 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
+      - name: Setup frontend toolchain
+        uses: ./.github/actions/setup-web
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Lint frontend
+        working-directory: web
+        run: pnpm run lint
 
+      # 后端通过 web/embed.go 嵌入前端产物，先构建前端再 vet/test
       - name: Build frontend
-        run: |
-          cd web
-          pnpm install --frozen-lockfile
-          pnpm run build
+        working-directory: web
+        run: pnpm run build
 
-      - name: Build backend
+      - name: Vet and test backend
         run: |
-          CGO_ENABLED=0 go build -o sbm ./cmd/sbm/
+          go build ./...
+          go vet ./...
+          go test ./...
 
   windows:
     runs-on: windows-latest
+    timeout-minutes: 40
     env:
       CGO_ENABLED: '0'
     steps:
@@ -48,34 +61,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: 'go.mod'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: ./.github/actions/setup-web
       - name: Build frontend
         working-directory: web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run build
+        run: pnpm run build
       - name: Test Windows lifecycle, storage and log rotation
-        run: |
-          go test ./internal/daemon -run '^(TestWindows.*|TestInstanceLockRejectsSameDataDirAndReleases|TestManagedProcessPathsWithSpaces|TestManagerExitKeepsKernelAndDetachedRedactedLogging|TestApplyStoppedIsAtomicPrivateAndDoesNotStart|TestApplyRollsBackFailedStartupAndRestartsOldConfig)$'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./cmd/sbm ./internal/logger
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./internal/api -run '^(TestAPIsRequireLoginAndSetupIsSingleUse|TestFreshInstallCanSaveDesktopProxySettings|TestChangePasswordRevokesSessionsAndSurvivesRestart|TestConfigPatchDraftPublishAndRemoval|TestAgentChangesetLifecycleAndAudit|TestAgentStartupRecoveryBeforeServing)$'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./internal/kernel -run '^TestReplaceBinaryRetainsBackupAndCanRollback$'
-      - name: Build Windows x64 and ARM64
-        run: |
-          go build -o sbm-windows-amd64.exe ./cmd/sbm
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:GOARCH = 'arm64'
-          go build -o sbm-windows-arm64.exe ./cmd/sbm
+        run: go test ./internal/daemon -run '^(TestWindows.*|TestInstanceLockRejectsSameDataDirAndReleases|TestManagedProcessPathsWithSpaces|TestManagerExitKeepsKernelAndDetachedRedactedLogging|TestApplyStoppedIsAtomicPrivateAndDoesNotStart|TestApplyRollsBackFailedStartupAndRestartsOldConfig)$'
+      - name: Test manager CLI and logger
+        run: go test ./cmd/sbm ./internal/logger
+      - name: Test API
+        run: go test ./internal/api -run '^(TestAPIsRequireLoginAndSetupIsSingleUse|TestFreshInstallCanSaveDesktopProxySettings|TestChangePasswordRevokesSessionsAndSurvivesRestart|TestConfigPatchDraftPublishAndRemoval|TestAgentChangesetLifecycleAndAudit|TestAgentStartupRecoveryBeforeServing)$'
+      - name: Test kernel rollback
+        run: go test ./internal/kernel -run '^TestReplaceBinaryRetainsBackupAndCanRollback$'
+      - name: Build Windows x64
+        run: go build -o sbm-windows-amd64.exe ./cmd/sbm
+      - name: Build Windows ARM64
+        env:
+          GOARCH: arm64
+        run: go build -o sbm-windows-arm64.exe ./cmd/sbm
       - name: Smoke test the Windows manager
         run: |
           $data = Join-Path $env:RUNNER_TEMP "sbm smoke data"
@@ -96,6 +99,8 @@ jobs:
           }
 
   desktop:
+    # 草稿 PR 不跑最贵的桌面打包，标记 ready 后自然触发
+    if: github.event.pull_request.draft != true
     permissions:
       contents: read
     uses: ./.github/workflows/desktop.yml
