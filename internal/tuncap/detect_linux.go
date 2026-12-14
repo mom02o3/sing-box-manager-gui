@@ -29,10 +29,9 @@ func detect(kernelPath string) Capability {
 	if managerCanCreateTUN() || kernelBinaryCanCreateTUN(kernelPath) {
 		return Capability{Available: true}
 	}
-	hint := "以 root 运行管理器，或给内核添加 CAP_NET_ADMIN"
-	if kernelPath != "" {
-		hint = "以 root 运行管理器，或执行 sudo setcap cap_net_admin,cap_net_raw+ep " + kernelPath
-	}
+	// 不推荐给内核二进制 setcap：带文件能力的进程不可 dump，管理器（同一用户）读不到
+	// 它的 /proc/<pid>/{cwd,exe}，无法核实自己启动的内核，启动会直接失败。
+	hint := "以 root 运行管理器，或用系统级单元的 AmbientCapabilities 给它 CAP_NET_ADMIN"
 	return Capability{
 		Reason: "当前进程与内核二进制都没有创建 TUN 网卡所需的 CAP_NET_ADMIN 权限",
 		Hint:   hint,

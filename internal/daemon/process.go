@@ -123,6 +123,21 @@ func equalProcessPath(a, b string) bool {
 	return a == b
 }
 
+// errCoreNotInspectable 表示刚启动的进程因 exec 时获得文件能力（AT_SECURE）而不可 dump：
+// 同一用户也读不到它的 /proc/<pid>/{cwd,exe}，管理器无法核实自己启动的是什么。
+var errCoreNotInspectable = errors.New("内核进程不可检查")
+
+// coreNotInspectableError 说明桌面版为什么不支持带文件能力的内核二进制，并给出恢复命令。
+func coreNotInspectableError(kernelPath string) error {
+	path := kernelPath
+	if path == "" {
+		path = "<数据目录>/bin/sing-box"
+	}
+	return fmt.Errorf("无法核实刚启动的内核：内核二进制带文件能力（setcap）时，管理器读不到它的 /proc/<pid>/{cwd,exe}，"+
+		"桌面版因此无法确认自己启动的内核。桌面版不建议 setcap：请执行 sudo setcap -r %s 后重试；"+
+		"需要 TUN 时用「设置 → TUN 虚拟网卡模式」请求系统授权", path)
+}
+
 func (id processIdentity) matches(live processIdentity) bool {
 	return id.PID == live.PID && id.Created == live.Created &&
 		equalProcessPath(id.Executable, live.Executable) && equalProcessPath(id.Config, live.Config) &&
@@ -343,6 +358,9 @@ func (pm *ProcessManager) start() error {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		pm.closeCoreJob()
+		if errors.Is(err, errCoreNotInspectable) {
+			return coreNotInspectableError(pm.singboxPath)
+		}
 		return fmt.Errorf("启动后的进程身份验证失败: %v", err)
 	}
 	hash := sha256.Sum256(raw)

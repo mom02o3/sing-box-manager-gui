@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,7 +58,7 @@ func inspectProcess(pid int) (processIdentity, error) {
 		}
 	}
 	if err != nil {
-		return processIdentity{}, err
+		return processIdentity{}, inspectUnreadableProcess(pid, err)
 	}
 	created, err := p.CreateTime()
 	if err != nil || created <= 0 {
@@ -191,4 +192,14 @@ func terminateTunCore(pid int) error {
 		return nil
 	}
 	return fmt.Errorf("进程 %d 未响应终止信号", pid)
+}
+
+// inspectUnreadableProcess 把“读不到 /proc/<pid>/{cwd,exe}”归类成 errCoreNotInspectable：
+// exec 时获得文件能力（AT_SECURE）的进程不可 dump，同用户读不到它的工作目录与可执行文件，
+// 这不是重试能解决的权限问题。其它错误原样返回，仍按普通失败处理。
+func inspectUnreadableProcess(pid int, err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("无法读取进程 %d 的工作目录或可执行文件（%v）：%w", pid, err, errCoreNotInspectable)
+	}
+	return err
 }

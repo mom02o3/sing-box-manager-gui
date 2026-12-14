@@ -43,7 +43,7 @@ func (s *Server) desktopTunState() desktopTunState {
 			state.Hint = "首次开启会请求系统授权：顺带安装 DNS polkit 规则（只对当前账号生效），之后不再逐项弹窗"
 		}
 	} else if s.desktopTunSetupNeeded() {
-		// 已具备 TUN 能力 (如已 setcap) 但 DNS 规则还没装: 开启 TUN 时仍需一次授权补装。
+		// 已具备 TUN 能力 (如以 root 运行) 但 DNS 规则还没装: 开启 TUN 时仍需一次授权补装。
 		state.Hint = "首次开启会请求系统授权安装 DNS polkit 规则（只对当前账号生效），之后不再逐项弹窗"
 	}
 	return state

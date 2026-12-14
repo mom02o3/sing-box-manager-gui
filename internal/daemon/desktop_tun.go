@@ -97,7 +97,7 @@ func (pm *ProcessManager) AuthorizeDesktopTun(ctx context.Context) error {
 		pm.tunSession = session
 		return nil
 	}
-	// 已具备创建 TUN 的能力（例如管理员自行 setcap）：助手只为装规则而来，
+	// 已具备创建 TUN 的能力（例如桌面应用以 root 运行）：助手只为装规则而来，
 	// 装完即结束会话，不给桌面留一个常驻 root 进程。
 	session.close()
 	if tunDNSRuleNeeded() {
