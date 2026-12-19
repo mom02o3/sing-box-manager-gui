@@ -76,8 +76,11 @@ export default function JailApps() {
     setAdding(true);
     try {
       await jailApi.add(entry.path, hideOriginal);
+      // 添加成功后连同“选择已安装的应用”列表一起关闭，不要把用户留在候选列表里。
       setPendingAdd(null);
       setHideOriginal(false);
+      setQuery('');
+      onClose();
       toast.success(`已生成 ${entry.name} 的 jail 启动器`);
       setCandidates((current) => current.map((item) => (item.path === entry.path ? { ...item, added: true } : item)));
       await load();
