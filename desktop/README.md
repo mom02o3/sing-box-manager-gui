@@ -75,6 +75,6 @@ go run . -data /path/to/test-data
 
 ## MyGo 模板
 
-桌面模块在 `go.mod` 中固定 MyGo CLI 版本。`.agents/skills/` 包含 CLI 自带的 MyGo Maintenance 和 MyGo Native Modules 技能。升级 MyGo 后，在本目录运行 `go tool mygo install-skills` 即可同步。该命令会覆盖官方 skill 同名文件。 [MyGo CLI 文档](https://mygo.run/zh/docs/cli)
+桌面模块在 `go.mod` 中固定 MyGo CLI 版本。`.agents/skills/` 和 `.claude/skills/` 包含 CLI 自带的 mygo-skills 技能，它从项目固定的 CLI 版本加载对应指导。升级 MyGo 后，在本目录运行 `go tool mygo install-skills` 即可同步，并移除旧版本安装的指南副本。该命令会覆盖官方 skill 同名文件。 [MyGo CLI 文档](https://mygo.run/zh/docs/cli)
 
 `resources/icon.png` 供 MyGo 打包使用，由项目现有的 [Logo](../web/public/assets/icon.svg) 生成。
