@@ -88,15 +88,22 @@ func validDesktopFileName(name string) bool {
 	return true
 }
 
-// isJailExec 判断 Exec 是否经 jail-run 启动：只看第一个可执行文件的文件名，
-// 命令行里顺带提到 jail-run 不算（否则列表与启动接口会执行任意命令）。
+// isJailExec 判断 Exec 是否经 jail-run 启动：沿透明包装链最终落到 jail-run 才算。
+// 用户可能手动编辑 .desktop，在 jail-run 前加 env 赋值或 nice/setsid 等包装（可嵌套、
+// 可混写裸赋值），这类写法在桌面菜单里能跑，管理页里也应认。但程序位置之前出现
+// 其他命令、或命令行参数里顺带提到 jail-run 都不算（否则列表与启动接口会执行任意命令）；
+// sh -c 这类会自己解释任意命令的包装也不认。
 func isJailExec(exec string) bool {
-	program, ok := firstExecToken(exec)
-	return ok && filepath.Base(program) == jailRunCommandName
+	tokens, err := tokenizeExec(exec)
+	if err != nil {
+		return false
+	}
+	return jailRunProgramIndex(tokens) >= 0
 }
 
-// firstExecToken 按桌面文件规范取出 Exec 的第一个参数（可执行文件）。
-func firstExecToken(exec string) (string, bool) {
+// tokenizeExec 按桌面文件规范拆分 Exec；引号没有闭合时报错。
+func tokenizeExec(exec string) ([]string, error) {
+	var tokens []string
 	var current strings.Builder
 	started := false
 	quoted := false
@@ -112,7 +119,9 @@ func firstExecToken(exec string) (string, bool) {
 			started = true
 		case (c == ' ' || c == '\t') && !quoted:
 			if started {
-				return current.String(), true
+				tokens = append(tokens, current.String())
+				current.Reset()
+				started = false
 			}
 		default:
 			current.WriteByte(c)
@@ -120,9 +129,316 @@ func firstExecToken(exec string) (string, bool) {
 		}
 	}
 	if quoted {
-		return "", false
+		return nil, fmt.Errorf("Exec 中的引号没有闭合")
 	}
-	return current.String(), started
+	if started {
+		tokens = append(tokens, current.String())
+	}
+	return tokens, nil
+}
+
+// jailRunProgramIndex 返回 tokens 中最终经 jail-run 启动的那个程序的位置，
+// 没有则返回 -1。裸赋值（VAR=值，桌面文件本身不支持、但用户常按 shell 习惯写）
+// 在程序位置出现时同样跳过；实际启动时 parseExecCommand 会把它们转成 env。
+func jailRunProgramIndex(tokens []string) int {
+	for i := 0; i < len(tokens); {
+		for i < len(tokens) && isEnvAssignment(tokens[i]) {
+			i++
+		}
+		if i >= len(tokens) {
+			return -1
+		}
+		if filepath.Base(tokens[i]) == jailRunCommandName {
+			return i
+		}
+		next, ok := wrappedProgramIndex(tokens, i)
+		if !ok {
+			return -1
+		}
+		i = next
+	}
+	return -1
+}
+
+// isEnvAssignment 判断 token 是否是合法的环境变量赋值（名称=值，值可为空）。
+func isEnvAssignment(token string) bool {
+	name, _, ok := strings.Cut(token, "=")
+	if !ok || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '_' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
+			continue
+		}
+		if i > 0 && '0' <= c && c <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// wrapperOptionSpec 描述一个透明包装命令的选项：哪些短选项无参数、哪些带参数、
+// 哪些长选项同理。带参数的短选项可写成 -n 10 或 -n10，长选项可写成 --opt=10 或 --opt 10。
+// 不在表内的选项一律拒绝，因为无法静态确认它后面跟的是不是要执行的程序。
+type wrapperOptionSpec struct {
+	shortFlags       string
+	shortArg         string
+	shortOptionalArg string
+	longFlags        map[string]bool
+	longArg          map[string]bool
+	longOptionalArg  map[string]bool
+	singleDash       bool // env 的单独 "-"，等价于 -i
+	numericFlag      bool // nice 的 -10 这类写法
+}
+
+// skipWrapperOptions 跳过 tokens[wrapperIdx] 之后该包装命令的全部选项，
+// 返回它要执行的程序在 tokens 中的位置；选项不认识、或带参数选项缺少参数时返回 false。
+// 返回位置可以等于 len(tokens)（包装命令后面没有程序）。
+func skipWrapperOptions(tokens []string, wrapperIdx int, spec wrapperOptionSpec) (int, bool) {
+	i := wrapperIdx + 1
+	for i < len(tokens) {
+		token := tokens[i]
+		switch {
+		case token == "--":
+			return i + 1, true
+		case token == "-" && spec.singleDash:
+			i++
+		case spec.numericFlag && isNegativeNumber(token):
+			i++
+		case strings.HasPrefix(token, "--") && len(token) > 2:
+			name, _, hasValue := strings.Cut(token[2:], "=")
+			switch {
+			case spec.longFlags[name]:
+				if hasValue {
+					return 0, false
+				}
+				i++
+			case spec.longArg[name]:
+				if hasValue {
+					i++
+				} else if i+1 < len(tokens) {
+					i += 2
+				} else {
+					return 0, false
+				}
+			case spec.longOptionalArg[name]:
+				i++
+			default:
+				return 0, false
+			}
+		case strings.HasPrefix(token, "-") && len(token) > 1:
+			consumesNext, ok := skipShortOptionCluster(token, spec)
+			if !ok {
+				return 0, false
+			}
+			i++
+			if consumesNext {
+				if i >= len(tokens) {
+					return 0, false
+				}
+				i++
+			}
+		default:
+			return i, true
+		}
+	}
+	return i, true
+}
+
+// skipShortOptionCluster 解析一个短选项组（如 -iuFOO），返回是否还要取下一个参数。
+func skipShortOptionCluster(token string, spec wrapperOptionSpec) (bool, bool) {
+	for pos := 1; pos < len(token); pos++ {
+		c := token[pos]
+		switch {
+		case strings.IndexByte(spec.shortFlags, c) >= 0:
+			continue
+		case strings.IndexByte(spec.shortArg, c) >= 0:
+			// 参数紧贴在选项后（-n10）或取下一个参数（-n 10）。
+			return pos+1 == len(token), true
+		case strings.IndexByte(spec.shortOptionalArg, c) >= 0:
+			// 可选参数只认紧贴形式，不取下一个参数。
+			return false, true
+		default:
+			return false, false
+		}
+	}
+	return false, true
+}
+
+func isNegativeNumber(token string) bool {
+	if len(token) < 2 || token[0] != '-' {
+		return false
+	}
+	return isAllDigits(token[1:])
+}
+
+func isAllDigits(token string) bool {
+	if token == "" {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// wrappedProgramIndex 返回 tokens[wrapperIdx] 这个透明包装命令最终要执行的程序位置。
+// 只认本身不解释任意命令、只把后面的程序当子进程执行的包装：env、nice、ionice、
+// nohup、setsid、stdbuf、taskset、timeout 和 chrt，可任意嵌套混写。
+// env 的 -S/--split-string 会让 env 自己拆分并执行任意字符串，taskset/ionice/chrt
+// 的 -p 形式操作的是已存在进程，出现这些时一律不认。
+func wrappedProgramIndex(tokens []string, wrapperIdx int) (int, bool) {
+	switch filepath.Base(tokens[wrapperIdx]) {
+	case "env":
+		candidate, ok := skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags: "iv",
+			shortArg:   "uC",
+			longFlags:  map[string]bool{"ignore-environment": true, "debug": true},
+			longArg:    map[string]bool{"unset": true, "chdir": true},
+			longOptionalArg: map[string]bool{
+				"block-signal": true, "default-signal": true, "ignore-signal": true,
+			},
+			singleDash: true,
+		})
+		if !ok {
+			return 0, false
+		}
+		// env 的选项只能写在赋值之前；选项之后先跳过全部赋值，剩下的才是程序。
+		for candidate < len(tokens) && isEnvAssignment(tokens[candidate]) {
+			candidate++
+		}
+		return candidate, true
+	case "nice":
+		return skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortArg:    "n",
+			longArg:     map[string]bool{"adjustment": true},
+			numericFlag: true,
+		})
+	case "ionice":
+		return skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags: "t",
+			shortArg:   "cn",
+			longFlags:  map[string]bool{"ignore": true},
+			longArg:    map[string]bool{"class": true, "classdata": true},
+		})
+	case "nohup":
+		return skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{})
+	case "setsid":
+		return skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags:       "fw",
+			shortOptionalArg: "c",
+			longFlags:        map[string]bool{"fork": true, "wait": true},
+			longOptionalArg:  map[string]bool{"ctty": true},
+		})
+	case "stdbuf":
+		return skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortArg: "ioe",
+			longArg:  map[string]bool{"input": true, "output": true, "error": true},
+		})
+	case "taskset":
+		candidate, ok := skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags: "a",
+			shortArg:   "c",
+			longFlags:  map[string]bool{"all-tasks": true},
+			longArg:    map[string]bool{"cpu-list": true},
+		})
+		if !ok {
+			return 0, false
+		}
+		// taskset 的掩码或 CPU 列表是可选项：紧跟在选项后的第一个操作数才算。
+		if candidate < len(tokens) && isCPUSetOperand(tokens[candidate]) {
+			candidate++
+		}
+		return candidate, true
+	case "timeout":
+		candidate, ok := skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags: "v",
+			shortArg:   "ks",
+			longFlags:  map[string]bool{"preserve-status": true, "foreground": true, "verbose": true},
+			longArg:    map[string]bool{"kill-after": true, "signal": true},
+		})
+		if !ok || candidate >= len(tokens) || !isDurationOperand(tokens[candidate]) {
+			return 0, false
+		}
+		return candidate + 1, true
+	case "chrt":
+		candidate, ok := skipWrapperOptions(tokens, wrapperIdx, wrapperOptionSpec{
+			shortFlags: "bdfioravR",
+			shortArg:   "TPD",
+			longFlags: map[string]bool{
+				"batch": true, "deadline": true, "fifo": true, "idle": true, "other": true,
+				"rr": true, "reset-on-fork": true, "all-tasks": true, "verbose": true,
+			},
+			longArg: map[string]bool{"sched-runtime": true, "sched-period": true, "sched-deadline": true},
+		})
+		if !ok || candidate >= len(tokens) || !isAllDigits(tokens[candidate]) {
+			return 0, false
+		}
+		return candidate + 1, true
+	default:
+		return 0, false
+	}
+}
+
+// isCPUSetOperand 判断 token 是否是 taskset 的掩码（0x3、03）或 CPU 列表（0,2-3、0-31:2）。
+func isCPUSetOperand(token string) bool {
+	value := strings.TrimPrefix(strings.TrimPrefix(token, "0x"), "0X")
+	if value == "" {
+		return false
+	}
+	if strings.ContainsAny(value, ",-:") {
+		for _, part := range strings.Split(value, ",") {
+			if !isCPUListPart(part) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func isCPUListPart(part string) bool {
+	number, span, hasSpan := strings.Cut(part, ":")
+	if hasSpan && !isAllDigits(span) {
+		return false
+	}
+	lo, hi, hasRange := strings.Cut(number, "-")
+	if !isAllDigits(lo) {
+		return false
+	}
+	return !hasRange || isAllDigits(hi)
+}
+
+// isDurationOperand 判断 token 是否是 timeout 的持续时间（数字加可选的 s/m/h/d 后缀）。
+func isDurationOperand(token string) bool {
+	if token == "inf" {
+		return true
+	}
+	if n := len(token); n > 0 && strings.IndexByte("smhd", token[n-1]) >= 0 {
+		token = token[:n-1]
+	}
+	seenDigit, seenDot := false, false
+	for i := 0; i < len(token); i++ {
+		switch {
+		case '0' <= token[i] && token[i] <= '9':
+			seenDigit = true
+		case token[i] == '.' && !seenDot:
+			seenDot = true
+		default:
+			return false
+		}
+	}
+	return seenDigit
 }
 
 // quoteExecArgument 按桌面文件规范给含空格或引号的路径加引号。
@@ -307,37 +623,11 @@ func rewriteDesktopEntryKey(raw, key, value string) string {
 
 // parseExecCommand 按桌面文件规范拆分 Exec，并去掉字段代码（%U、%f 等）：
 // 从列表里启动时不带文件或 URL，字段代码展开后为空，相应的参数整体丢弃。
+// 程序位置上的裸赋值（VAR=值）会转成 env 前缀，见 wrapBareAssignments。
 func parseExecCommand(exec string) ([]string, error) {
-	var tokens []string
-	var current strings.Builder
-	started := false
-	quoted := false
-	for i := 0; i < len(exec); i++ {
-		c := exec[i]
-		switch {
-		case c == '\\' && i+1 < len(exec):
-			i++
-			current.WriteByte(exec[i])
-			started = true
-		case c == '"':
-			quoted = !quoted
-			started = true
-		case (c == ' ' || c == '\t') && !quoted:
-			if started {
-				tokens = append(tokens, current.String())
-				current.Reset()
-				started = false
-			}
-		default:
-			current.WriteByte(c)
-			started = true
-		}
-	}
-	if quoted {
-		return nil, fmt.Errorf("Exec 中的引号没有闭合")
-	}
-	if started {
-		tokens = append(tokens, current.String())
+	tokens, err := tokenizeExec(exec)
+	if err != nil {
+		return nil, err
 	}
 	args := make([]string, 0, len(tokens))
 	for _, token := range tokens {
@@ -350,7 +640,34 @@ func parseExecCommand(exec string) ([]string, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("Exec 为空")
 	}
-	return args, nil
+	return wrapBareAssignments(args), nil
+}
+
+// wrapBareAssignments 把程序位置上的裸赋值（VAR=值）转成 env 前缀：
+// 桌面文件的 Exec 不是 shell，直接以赋值当程序名会找不到文件；
+// 用户按 shell 习惯写在 jail-run 或包装命令之后的赋值，统一经 env 设置后执行。
+// 已有 env 的赋值原样保留在 env 里，不重复包装。
+func wrapBareAssignments(args []string) []string {
+	wrapped := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); {
+		if isEnvAssignment(args[i]) {
+			wrapped = append(wrapped, "env")
+			for i < len(args) && isEnvAssignment(args[i]) {
+				wrapped = append(wrapped, args[i])
+				i++
+			}
+			continue
+		}
+		wrapped = append(wrapped, args[i])
+		next, ok := wrappedProgramIndex(args, i)
+		if !ok {
+			wrapped = append(wrapped, args[i+1:]...)
+			break
+		}
+		wrapped = append(wrapped, args[i+1:next]...)
+		i = next
+	}
+	return wrapped
 }
 
 func stripFieldCodes(arg string) (string, bool) {
@@ -792,7 +1109,7 @@ func (s *Server) launchJailApp(c *gin.Context) {
 		return
 	}
 	argv, err := parseExecCommand(entry.Exec)
-	if err != nil || !isJailExec(entry.Exec) {
+	if err != nil || jailRunProgramIndex(argv) < 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Exec 无法解析为 jail-run 启动命令"})
 		return
 	}

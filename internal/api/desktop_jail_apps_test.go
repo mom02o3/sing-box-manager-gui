@@ -76,9 +76,10 @@ func TestBuildJailDesktopJailsActionsAndKeepsLocalizedNames(t *testing.T) {
 
 func TestBuildJailDesktopRejectsUnusableSources(t *testing.T) {
 	for name, raw := range map[string]string{
-		"no exec":      "[Desktop Entry]\nName=Nothing\nType=Application\n",
-		"empty exec":   "[Desktop Entry]\nName=Nothing\nExec=\n",
-		"already jail": "[Desktop Entry]\nName=ChatGPT\nExec=/home/user/.local/bin/jail-run -- chatgpt %U\n",
+		"no exec":              "[Desktop Entry]\nName=Nothing\nType=Application\n",
+		"empty exec":           "[Desktop Entry]\nName=Nothing\nExec=\n",
+		"already jail":         "[Desktop Entry]\nName=ChatGPT\nExec=/home/user/.local/bin/jail-run -- chatgpt %U\n",
+		"already jail via env": "[Desktop Entry]\nName=ChatGPT\nExec=env FOO=bar /home/user/.local/bin/jail-run -- chatgpt %U\n",
 	} {
 		if _, err := buildJailDesktop(raw, "/opt/jail-run", jailDesktopOriginKey+"=/tmp/x.desktop"); err == nil {
 			t.Errorf("%s: expected error", name)
@@ -99,6 +100,11 @@ func TestParseExecCommandDropsFieldCodes(t *testing.T) {
 		{`app "two words" a\ b`, []string{"app", "two words", "a b"}},
 		{"app --flag=100%% %f %i --icon %c", []string{"app", "--flag=100%", "--icon"}},
 		{"app %Uextra", []string{"app", "extra"}},
+		{"env GTK_IM_MODULE=fcitx5 /home/user/.local/bin/jail-run -- chatgpt %U", []string{"env", "GTK_IM_MODULE=fcitx5", "/home/user/.local/bin/jail-run", "--", "chatgpt"}},
+		{`env FOO="a b" jail-run -- app`, []string{"env", "FOO=a b", "jail-run", "--", "app"}},
+		{"GTK_IM_MODULE=fcitx5 /usr/bin/jail-run -- chatgpt", []string{"env", "GTK_IM_MODULE=fcitx5", "/usr/bin/jail-run", "--", "chatgpt"}},
+		{"nice -n 10 GTK_IM_MODULE=fcitx5 jail-run -- chatgpt", []string{"nice", "-n", "10", "env", "GTK_IM_MODULE=fcitx5", "jail-run", "--", "chatgpt"}},
+		{"chatgpt FOO=bar", []string{"chatgpt", "FOO=bar"}},
 	}
 	for _, tc := range cases {
 		got, err := parseExecCommand(tc.exec)
@@ -151,7 +157,7 @@ func newJailAppsTestServer(t *testing.T) (*Server, string) {
 	if err := os.WriteFile(filepath.Join(applications, "chatgpt.desktop"), []byte(chatgptDesktop), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(applications, "jail-chatgpt.desktop"), []byte("[Desktop Entry]\nName=ChatGPT (via sing-box)\nExec=/opt/jail-run -- chatgpt %U\nType=Application\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(applications, "jail-chatgpt.desktop"), []byte("[Desktop Entry]\nName=ChatGPT (via sing-box)\nExec=env FOO=bar /opt/jail-run -- chatgpt %U\nType=Application\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	store, err := storage.NewDesktopJSONStore(filepath.Join(dir, "store"))
@@ -491,6 +497,26 @@ func TestIsJailExecChecksTheProgramOnly(t *testing.T) {
 		"/home/user/.local/bin/jail-run -- chatgpt %U",
 		`"/home/John Doe/.local/bin/jail-run" -- chatgpt`,
 		"jail-run -- app",
+		"env GTK_IM_MODULE=fcitx5 /home/user/.local/bin/jail-run -- chatgpt %U",
+		"/usr/bin/env -i FOO=bar jail-run -- app",
+		"env -- FOO=bar jail-run -- app",
+		"env -u FOO jail-run -- app",
+		"env -iu FOO jail-run -- app",
+		"GTK_IM_MODULE=fcitx5 jail-run -- chatgpt %U",
+		"FOO=bar BAZ=qux /usr/bin/jail-run -- app",
+		"nice -n 10 jail-run -- app",
+		"nice -10 env FOO=bar jail-run -- app",
+		"/usr/bin/ionice -c 2 -n 4 jail-run -- app",
+		"nohup jail-run -- app",
+		"setsid -fw jail-run -- app",
+		"stdbuf -oL -e0 jail-run -- app",
+		"taskset -c 0-3 jail-run -- app",
+		"taskset 0x3 jail-run -- app",
+		"timeout 30s jail-run -- app",
+		"timeout -k 5s 30 jail-run -- app",
+		"chrt -f 10 jail-run -- app",
+		"env FOO=bar nice -n 5 setsid jail-run -- app",
+		"env FOO=bar env BAZ=qux jail-run -- app",
 	} {
 		if !isJailExec(exec) {
 			t.Errorf("%q should be a jail launcher", exec)
@@ -503,6 +529,22 @@ func TestIsJailExecChecksTheProgramOnly(t *testing.T) {
 		"curl https://example.com/jail-run",
 		"sh -c \"echo jail-run\"",
 		`"/usr/bin/jail-run`,
+		"env FOO=bar curl https://example.com/jail-run",
+		"env FOO=jail-run curl x",
+		"nice curl jail-run",
+		"sh -c \"exec jail-run -- app\"",
+		"bash -lc jail-run",
+		"env -S 'FOO=bar jail-run -- app'",
+		"env --split-string='jail-run -- app'",
+		"env FOO=bar -i jail-run -- app",
+		"env --unknown jail-run -- app",
+		"env FOO=bar",
+		"timeout jail-run -- app",
+		"taskset curl jail-run -- app",
+		"taskset -p 1234 jail-run -- app",
+		"ionice -p 1234 jail-run -- app",
+		"/usr/bin/env-monitor FOO=bar jail-run -- app",
+		"env 1FOO=bar jail-run -- app",
 	} {
 		if isJailExec(exec) {
 			t.Errorf("%q must not be treated as a jail launcher", exec)
