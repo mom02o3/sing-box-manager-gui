@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"net/http"
@@ -27,6 +28,8 @@ func testServer(t *testing.T) *Server {
 	}
 	pm := daemon.NewProcessManager(filepath.Join(dir, "bin/sing-box"), filepath.Join(dir, "generated/config.json"), dir)
 	s := NewServer(store, pm, nil, nil, "/test/sbm", 9090, "test")
+	// 单元测试不访问外部规则集地址。
+	s.probeRuleSet = func(context.Context, string) (int, error) { return 200, nil }
 	// 绝大多数用例不关心 TUN 权限；需要验证禁用行为的用例自己覆盖该钩子。
 	s.tunCapability = func() tuncap.Capability { return tuncap.Capability{Available: true} }
 	return s

@@ -117,6 +117,9 @@ func (s *Server) applyManagedConfig() error {
 	if err != nil {
 		return err
 	}
+	if err := s.requireRuleSets(context.Background(), []byte(candidate)); err != nil {
+		return err
+	}
 	return s.processManager.ApplyConfig([]byte(candidate))
 }
 
@@ -265,6 +268,7 @@ func (s *Server) gatewayCheck(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	s.checkRuleSets(c.Request.Context(), []byte(candidate), false).addTo(&result)
 	c.JSON(200, gin.H{"data": result})
 }
 
@@ -295,6 +299,9 @@ func (s *Server) gatewayApply(c *gin.Context) {
 	candidate, err := s.buildSettings(settings, false)
 	if err == nil {
 		err = s.processManager.CheckConfig([]byte(candidate))
+	}
+	if err == nil {
+		err = s.requireRuleSets(c.Request.Context(), []byte(candidate))
 	}
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -532,14 +539,22 @@ func (s *Server) checkConfig(c *gin.Context) {
 	} else {
 		candidate, err = s.buildData(data, false)
 	}
+	var report ruleSetReport
 	if err == nil {
 		err = s.processManager.CheckConfig([]byte(candidate))
+	}
+	if err == nil {
+		report = s.checkRuleSets(c.Request.Context(), []byte(candidate), false)
+		err = report.err()
 	}
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 	response := gin.H{"message": "候选配置校验通过，运行配置未修改"}
+	if len(report.Warnings) > 0 {
+		response["warning"] = strings.Join(report.Warnings, "\n")
+	}
 	if reviewPatch {
 		patch := data.PatchState()
 		response["data"] = gin.H{

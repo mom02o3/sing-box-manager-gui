@@ -69,6 +69,9 @@ func TestMain(m *testing.M) {
 		}
 		if cfg["crash"] == true {
 			time.Sleep(20 * time.Millisecond)
+			if reason, ok := cfg["fatal"].(string); ok {
+				fmt.Fprintf(os.Stderr, "\x1b[31mFATAL\x1b[0m[0000] %s %v\n", reason, cfg["password"])
+			}
 			os.Exit(4)
 		}
 		ch := make(chan os.Signal, 1)
@@ -643,5 +646,27 @@ func TestLogRelayWaitsForSlowPreviousRelay(t *testing.T) {
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("转发器退出异常: %v", err)
+	}
+}
+
+func TestStartupFailureReportsRedactedFatalReason(t *testing.T) {
+	pm := newHelperManager(t)
+	if err := pm.Start(); err != nil {
+		t.Fatal(err)
+	}
+	err := pm.ApplyConfig([]byte(`{"crash":true,"fatal":"initial rule-set: geosite-netflix: unexpected status: 404","password":"hunter2-secret"}`))
+	if err == nil || !strings.Contains(err.Error(), "FATAL[0000] initial rule-set: geosite-netflix: unexpected status: 404") {
+		t.Fatalf("kernel reason missing: %v", err)
+	}
+	if strings.Contains(err.Error(), "hunter2-secret") || strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("unsafe kernel reason: %v", err)
+	}
+	if !pm.IsRunning() {
+		t.Fatal("old process not restored")
+	}
+	// 后一次失败没有 FATAL 时，不能带出上一次的原因。
+	err = pm.ApplyConfig([]byte(`{"crash":true}`))
+	if err == nil || strings.Contains(err.Error(), "FATAL") {
+		t.Fatalf("stale kernel reason: %v", err)
 	}
 }

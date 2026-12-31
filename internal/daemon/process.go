@@ -52,6 +52,8 @@ type ProcessManager struct {
 	versionMu                                 sync.Mutex
 	versionKey                                versionKey
 	versionOut                                string
+	relayDone                                 chan struct{} // 当前实例的日志转发器退出后关闭，由 opMu 保护
+	logStart                                  int64         // 当前实例启动前的日志长度，由 opMu 保护
 
 	tunSession desktopTunSession // guarded by opMu
 	// tunVerify 缓存“该 PID 仍是授权助手创建的 TUN 内核”的核实结果，
@@ -426,6 +428,10 @@ func (pm *ProcessManager) start() error {
 	}
 	cmd.Dir = pm.dataDir
 	pm.prepareCoreProcess(cmd)
+	pm.logStart = 0
+	if info, err := os.Stat(filepath.Join(pm.dataDir, "logs", "singbox.log")); err == nil {
+		pm.logStart = info.Size()
+	}
 	output, err := pm.startLogRelay()
 	if err != nil {
 		return fmt.Errorf("启动独立日志转发失败: %w", err)
@@ -937,7 +943,7 @@ func (pm *ProcessManager) healthy() error {
 	deadline := start.Add(pm.healthTimeout)
 	for time.Now().Before(deadline) {
 		if !pm.running() {
-			return fmt.Errorf("sing-box 未能持续运行")
+			return pm.exitError()
 		}
 		ready := endpoint == ""
 		if endpoint != "" {
@@ -961,6 +967,51 @@ func (pm *ProcessManager) healthy() error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return fmt.Errorf("sing-box 健康检查超时")
+}
+
+// exitError 附带内核自己的 FATAL 原因。日志由独立转发器写入，先等它排空管道。
+func (pm *ProcessManager) exitError() error {
+	err := errors.New("sing-box 未能持续运行")
+	if pm.relayDone != nil {
+		select {
+		case <-pm.relayDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	f, openErr := os.Open(filepath.Join(pm.dataDir, "logs", "singbox.log"))
+	if openErr != nil {
+		return err
+	}
+	defer f.Close()
+	info, statErr := f.Stat()
+	if statErr != nil {
+		return err
+	}
+	// 只读取本次启动之后的内容，避免误报历史错误；日志被轮转或清空时从头读取。
+	offset := pm.logStart
+	if info.Size() < offset {
+		offset = 0
+	}
+	const window = 64 << 10
+	offset = max(offset, info.Size()-window)
+	raw, readErr := io.ReadAll(io.NewSectionReader(f, offset, window))
+	if readErr != nil {
+		return err
+	}
+	lines := strings.Split(string(raw), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		at := strings.Index(lines[i], "FATAL")
+		if at < 0 {
+			continue
+		}
+		// 转发器写入时已按配置密钥脱敏；这里再次执行通用脱敏并限制长度。
+		detail := []rune(strings.TrimSpace(logger.Redact(lines[i][at:])))
+		if len(detail) > 1024 {
+			detail = detail[:1024]
+		}
+		return fmt.Errorf("%w: %s", err, string(detail))
+	}
+	return err
 }
 
 func configRedactor(raw []byte) func(string) string {
@@ -1221,7 +1272,9 @@ func (pm *ProcessManager) startLogRelay() (*os.File, error) {
 		output.Close()
 		return nil, err
 	}
-	go func() { _ = relay.Wait() }()
+	done := make(chan struct{})
+	pm.relayDone = done
+	go func() { _ = relay.Wait(); close(done) }()
 	defer readyRead.Close()
 	ready := make(chan error, 1)
 	go func() {
