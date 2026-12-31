@@ -71,6 +71,8 @@ type Server struct {
 	dnsDomainCheck    *domaincheck.Checker
 	store             *storage.JSONStore
 	subService        *service.SubscriptionService
+	coreRestart       coreRestartState  // guarded by operationMu
+	coreRestartPolicy coreRestartPolicy // 测试可覆盖退避与上限
 	processManager    processController
 	launchdManager    *daemon.LaunchdManager
 	systemdManager    *daemon.SystemdManager
@@ -121,6 +123,7 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		port:              port,
 		version:           version,
 		runtimeDelaySlots: make(chan struct{}, 4),
+		coreRestartPolicy: defaultCoreRestartPolicy(),
 		dnsQueries:        dnsquery.New(filepath.Join(store.GetDataDir(), "dns-queries")),
 		dnsDomainCheck:    domaincheck.New(filepath.Join(store.GetDataDir(), "domain-lists", "anti-ad.txt")),
 	}
@@ -155,6 +158,10 @@ func newServer(store *storage.JSONStore, processManager *daemon.ProcessManager, 
 		s.updater = newSelfUpdater(version)
 	}
 	s.execSelf = syscall.Exec
+	// 内核意外退出时由进程管理器回调，按设置自动重启。测试可能不提供真实进程管理器。
+	if processManager != nil {
+		processManager.SetCoreExitHandler(s.onCoreUnexpectedExit)
+	}
 	s.fetchSubscription = s.subService.Fetch
 	s.bootID = readBootID
 	kernelManager.SetInstallHook(func(candidate string) error {
@@ -309,6 +316,7 @@ func (s *Server) setupRoutes() {
 		api.GET("/settings", s.getSettings)
 		api.GET("/settings/final-outbound", s.getFinalOutbound)
 		api.PUT("/settings", s.updateSettings)
+		api.PUT("/settings/auto-restart", s.updateCoreAutoRestart)
 		s.setupSettingsBackupRoutes(api)
 
 		// 系统 hosts
@@ -884,6 +892,7 @@ func (s *Server) updateSettings(c *gin.Context) {
 	// 独立保存的开关不受常规设置表单覆盖。
 	settings.UpdateCheckDisabled = previous.UpdateCheckDisabled
 	settings.AutoStartSingBox = previous.AutoStartSingBox
+	settings.AutoRestartSingBox = previous.AutoRestartSingBox
 	if s.desktop {
 		settings.WebPort = previous.WebPort
 		// 桌面 TUN 是会话内开关：设置表单不读也不写它，避免清掉服务部署保存的意图。
@@ -976,6 +985,25 @@ func (s *Server) updateCoreAutoStart(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": settings.AutoStartSingBox}})
+}
+
+func (s *Server) updateCoreAutoRestart(c *gin.Context) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "需要布尔值 enabled"})
+		return
+	}
+	settings := s.store.GetSettings()
+	if settings.AutoRestartSingBox != *req.Enabled {
+		settings.AutoRestartSingBox = *req.Enabled
+		if err := s.store.UpdateSettings(settings); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"enabled": settings.AutoRestartSingBox}})
 }
 
 // ==================== 系统 hosts API ====================
@@ -1083,13 +1111,7 @@ func (s *Server) StartConfiguredCore() error {
 	if !settings.AutoStartSingBox || s.processManager.IsRunning() {
 		return nil
 	}
-	if s.agentWriteBlocked() {
-		return fmt.Errorf("Agent 变更日志不可用或仍有变更需要恢复")
-	}
-	if err := s.requireGatewayState(settings); err != nil {
-		return err
-	}
-	if err := s.processManager.Start(); err != nil {
+	if err := s.startCoreLocked(); err != nil {
 		return err
 	}
 	logger.Printf("已自动启动 sing-box")
@@ -1142,6 +1164,8 @@ func (s *Server) startService(c *gin.Context) {
 func (s *Server) stopService(c *gin.Context) {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
+	// 用户显式停止：取消可能还在排队的内核自动重启。
+	s.cancelCoreRestartLocked()
 	if s.desktop {
 		ctx, cancel := desktopProxyWriteContext()
 		defer cancel()

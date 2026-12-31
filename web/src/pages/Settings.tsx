@@ -80,6 +80,7 @@ const settingLabels: Record<string, string> = {
   final_outbound: '默认出站',
   ruleset_base_url: '规则集来源',
   auto_start_singbox: '开机自启内核',
+  auto_restart_singbox: '内核意外退出自动重启',
   auto_apply: '自动应用',
   subscription_interval: '订阅更新间隔',
   github_proxy: 'GitHub 代理',
@@ -159,6 +160,8 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [coreAutoStart, setCoreAutoStart] = useState<boolean | null>(null);
   const [savingCoreAutoStart, setSavingCoreAutoStart] = useState(false);
+  const [coreAutoRestart, setCoreAutoRestart] = useState<boolean | null>(null);
+  const [savingCoreAutoRestart, setSavingCoreAutoRestart] = useState(false);
   // jail（仅 Linux 桌面）：能力与开关由 /desktop/jail 提供
   const [jailInfo, setJailInfo] = useState<{ available: boolean; enabled: boolean; reason: string; installed_path?: string } | null>(null);
 
@@ -449,6 +452,19 @@ export default function Settings() {
       toast.error(errorMessage(error, '保存自动启动设置失败'));
     } finally {
       setSavingCoreAutoStart(false);
+    }
+  };
+
+  const handleCoreAutoRestart = async (enabled: boolean) => {
+    setSavingCoreAutoRestart(true);
+    try {
+      const res = await settingsApi.updateCoreAutoRestart(enabled);
+      setCoreAutoRestart(res.data.data.enabled);
+      toast.success(enabled ? '已开启内核意外退出自动重启' : '已关闭内核意外退出自动重启');
+    } catch (error) {
+      toast.error(errorMessage(error, '保存自动重启设置失败'));
+    } finally {
+      setSavingCoreAutoRestart(false);
     }
   };
 
@@ -1235,6 +1251,26 @@ export default function Settings() {
             </div>
           </div>
           <div className="p-4 space-y-4">
+            <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-4">
+              <div>
+                <p id="core-auto-restart-label" className="font-mono text-xs font-semibold text-zinc-200">
+                  内核意外退出自动重启
+                </p>
+                <p id="core-auto-restart-description" className="font-mono text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
+                  内核异常退出时记录原因，并按退避自动重新启动已应用的配置；连续失败或短时间内反复崩溃会停止重试，届时可在服务页手动启动。
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                aria-labelledby="core-auto-restart-label"
+                aria-describedby="core-auto-restart-description"
+                isSelected={coreAutoRestart ?? settings?.auto_restart_singbox ?? true}
+                isDisabled={savingCoreAutoRestart}
+                onValueChange={(enabled) => void handleCoreAutoRestart(enabled)}
+                classNames={{ wrapper: 'group-data-[selected=true]:bg-[#ff5722]' }}
+              />
+            </div>
+
             {!desktop && <div className="p-3 bg-[#0d0e12] border border-white/[0.08] rounded-[3px] flex items-center justify-between gap-4">
               <div>
                 <p id="core-auto-start-label" className="font-mono text-xs font-semibold text-zinc-200">

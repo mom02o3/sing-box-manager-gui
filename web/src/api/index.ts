@@ -110,6 +110,7 @@ export const settingsApi = {
   finalOutbound: (signal: AbortSignal) => api.get<{ data: FinalOutboundInfo }>('/settings/final-outbound', { signal }),
   update: (data: unknown) => api.put('/settings', data),
   updateCoreAutoStart: (enabled: boolean) => api.put<{ data: { enabled: boolean } }>('/settings/auto-start', { enabled }),
+  updateCoreAutoRestart: (enabled: boolean) => api.put<{ data: { enabled: boolean } }>('/settings/auto-restart', { enabled }),
   getSystemHosts: () => api.get('/system-hosts'),
 };
 

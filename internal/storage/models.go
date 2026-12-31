@@ -164,6 +164,7 @@ type Settings struct {
 
 	// 自动化设置
 	AutoStartSingBox     bool `json:"auto_start_singbox,omitempty"` // 管理器启动时启动内核
+	AutoRestartSingBox   bool `json:"auto_restart_singbox"`         // 内核意外退出后自动重启（默认开启，不用 omitempty 以免关闭后丢失）
 	AutoApply            bool `json:"auto_apply"`                   // 配置变更后自动应用
 	SubscriptionInterval int  `json:"subscription_interval"`        // 订阅自动更新间隔 (分钟)，0 表示禁用
 
@@ -201,6 +202,7 @@ func DefaultSettings() *Settings {
 		FinalOutbound:        "Proxy",
 		RuleSetBaseURL:       "https://github.com/lyc8503/sing-box-rules/raw/rule-set-geosite",
 		AutoApply:            true, // 默认开启自动应用
+		AutoRestartSingBox:   true, // 默认开启内核意外退出自动重启
 		SubscriptionInterval: 60,   // 默认 60 分钟更新一次
 		GithubProxy:          "",   // 默认不使用代理
 	}

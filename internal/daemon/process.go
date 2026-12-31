@@ -58,6 +58,16 @@ type ProcessManager struct {
 	// 避免状态轮询每次都读取进程参数。用独立互斥锁：matches() 会在 RLock 下调用。
 	tunVerifyMu sync.Mutex
 	tunVerify   tunVerifyState
+	// probeCache 缓存短时间内的“仍是受管实例”核实结果：macOS 无 cgo 时核实要 fork
+	// lsof/ps，而状态轮询每 5 秒会查两次状态。只缓存确认存活的结果，
+	// 进程退出仍由 cmd.Wait 立即清除身份。
+	probeMu    sync.Mutex
+	probeCache probeCacheState
+	// exitMu 保护意外退出回调与“主动停止”标记：只有确认不是管理器发起的停止，
+	// 才把内核退出记为意外退出并交给上层决定是否自动重启。
+	exitMu       sync.Mutex
+	exitHandler  func(pid int, reason string)
+	expectedExit processIdentity
 	// jail 持有者与开关：仅 Linux 桌面应用会构造持有者，其他模式保持 nil，不碰 per-uid 的 jail pid 文件。
 	jail        *JailNetns // guarded by opMu
 	jailEnabled bool       // guarded by opMu
@@ -85,6 +95,10 @@ func newProcessManager(singboxPath, configPath, dataDir string, desktop bool) *P
 	pm := &ProcessManager{singboxPath: absolutePath(singboxPath), configPath: absolutePath(configPath), dataDir: absolutePath(dataDir), desktop: desktop, maxLogs: 1000, healthWindow: time.Second, healthTimeout: 30 * time.Second, inspect: inspectProcess}
 	pm.pidFile = filepath.Join(pm.dataDir, "singbox.pid")
 	pm.recoverProcess()
+	// 桌面模式不接管上一实例：身份文件丢失（旧版本失联时被清掉）也要找回仍在运行的受管内核。
+	if desktop && singboxPath != "" && configPath != "" {
+		pm.stopStrayCores()
+	}
 	return pm
 }
 
@@ -144,28 +158,95 @@ func (id processIdentity) matches(live processIdentity) bool {
 		equalProcessPath(id.Directory, live.Directory)
 }
 
+// errForeignProcess 表示 PID 仍存在，但命令行参数不属于本管理器管理的实例（PID 已被复用）。
+var errForeignProcess = errors.New("进程不属于此管理器")
+
+// processProbe 区分三种核实结果：确认是我们的实例、确认不是（已退出或 PID 被复用）、
+// 以及暂时无法核实（读取进程信息失败、超时、权限不足）。最后一种不能当作已退出处理，
+// 否则仍在转发流量的内核会被管理器静默放弃，状态、停止和配置应用全部失准。
+type processProbe int
+
+const (
+	processGone processProbe = iota
+	processOwned
+	processUnknown
+)
+
+// probeCacheTTL 是“确认存活”结果的复用窗口：状态轮询 5 秒一次且一次查两遍状态，
+// macOS 无 cgo 时每次核实都要 fork lsof/ps。进程退出仍由 cmd.Wait 立即清除身份。
+const probeCacheTTL = 2 * time.Second
+
+type probeCacheState struct {
+	id    processIdentity
+	at    time.Time
+	state processProbe
+}
+
+// matches 只报告“确认仍是记录的实例”，用于发信号等安全判断。
 func (pm *ProcessManager) matches(id processIdentity) bool {
+	return pm.probeFresh(id) == processOwned
+}
+
+// probe 供状态查询等只读高频路径使用：确认存活的结果在短窗口内复用。
+func (pm *ProcessManager) probe(id processIdentity) processProbe {
 	if id.PID <= 0 {
-		return false
+		return processGone
+	}
+	pm.probeMu.Lock()
+	cached := pm.probeCache
+	pm.probeMu.Unlock()
+	if cached.state == processOwned && cached.id == id && time.Since(cached.at) < probeCacheTTL {
+		return processOwned
+	}
+	state := pm.probeFresh(id)
+	if state == processOwned {
+		pm.probeMu.Lock()
+		pm.probeCache = probeCacheState{id: id, at: time.Now(), state: state}
+		pm.probeMu.Unlock()
+	}
+	return state
+}
+
+// probeFresh 每次重新核实身份。只有确认进程已不存在、PID 被复用或参数不符时才返回
+// processGone；读取失败且进程仍在时返回 processUnknown，保留身份等待下次核实。
+func (pm *ProcessManager) probeFresh(id processIdentity) processProbe {
+	if id.PID <= 0 {
+		return processGone
 	}
 	if id.DesktopTun {
 		// TUN 内核以系统授权身份运行，普通用户读不到它的工作目录，
 		// 只能按 PID 存活 + 助手私有命令行布局核实，避免误认复用后的 PID。
 		if !processAlive(id.PID) {
-			return false
+			return processGone
 		}
 		if pm.tunSession == nil {
-			return pm.verifiedTunCore(id.PID)
+			if pm.verifiedTunCore(id.PID) {
+				return processOwned
+			}
+			// 核实失败可能是权限不足或临时错误：不能据此丢掉仍在运行的授权内核。
+			return processUnknown
 		}
 		pid, err := pm.tunSession.pid()
 		if err != nil {
 			// 会话抖动时不能把仍在接管流量的内核当成没运行。
-			return true
+			return processOwned
 		}
-		return pid == id.PID
+		if pid == id.PID {
+			return processOwned
+		}
+		return processGone
 	}
 	live, err := pm.inspect(id.PID)
-	return err == nil && id.matches(live)
+	if err != nil {
+		if errors.Is(err, errForeignProcess) || !processAlive(id.PID) {
+			return processGone
+		}
+		return processUnknown
+	}
+	if id.matches(live) {
+		return processOwned
+	}
+	return processGone
 }
 
 func (pm *ProcessManager) recoverProcess() {
@@ -194,7 +275,7 @@ func (pm *ProcessManager) recoverProcess() {
 		}
 		return
 	}
-	live, err := pm.inspect(saved.PID)
+	live, err := pm.inspectRetry(saved.PID)
 	live.ConfigHash = saved.ConfigHash
 	if err != nil || !pm.expected(live) || (saved.Created != 0 && !saved.matches(live)) {
 		// 不删除可能属于另一个配置实例的身份文件。
@@ -203,7 +284,9 @@ func (pm *ProcessManager) recoverProcess() {
 	if pm.desktop {
 		// 4.1：桌面模式不接管上一实例，发现它仍在运行就停掉。
 		if err := pm.stopProcess(live); err != nil {
+			// 停止失败时保留身份文件：本轮遗留扫描和下一次启动还要靠它找回这个内核。
 			logger.Printf("停止上一实例失败: %v", err)
+			return
 		}
 		if err := os.Remove(pm.pidFile); err != nil && !os.IsNotExist(err) {
 			logger.Printf("删除上一实例 pid 文件失败: %v", err)
@@ -217,6 +300,17 @@ func (pm *ProcessManager) recoverProcess() {
 		logger.Printf("保存进程身份失败")
 	}
 	go pm.monitorProcess(live)
+}
+
+// inspectRetry 给启动恢复一次重试机会：macOS 无 cgo 时核实依赖 lsof/ps 子进程，
+// 机器刚唤醒或负载高时可能瞬时失败。只有进程仍存活、且不是参数不符才重试。
+func (pm *ProcessManager) inspectRetry(pid int) (processIdentity, error) {
+	live, err := pm.inspect(pid)
+	for attempt := 0; err != nil && !errors.Is(err, errForeignProcess) && attempt < 2 && processAlive(pid); attempt++ {
+		time.Sleep(150 * time.Millisecond)
+		live, err = pm.inspect(pid)
+	}
+	return live, err
 }
 
 func (pm *ProcessManager) saveIdentity(id processIdentity) error {
@@ -256,22 +350,36 @@ func (pm *ProcessManager) monitorProcess(id processIdentity) {
 		if pm.currentIdentity() != id {
 			return
 		}
-		if !pm.matches(id) {
+		switch pm.probeFresh(id) {
+		case processOwned:
+		case processGone:
 			pm.clearIdentity(id)
+			// 恢复接管的实例没有 cmd.Wait，退出原因只能记为未知；
+			// 这里走同一套上报路径，意外退出时上层仍能触发自动重启。
+			pm.reportCoreExit(id, nil)
 			return
+		default:
+			// 暂时无法核实：保留身份，下一轮继续核实。
 		}
 	}
 }
 
+// running 在三态核实下工作：确认不在才清身份；暂时无法核实时保留身份并继续按运行中报告，
+// 避免把仍在转发流量的内核当成未运行（随后再启动第二个内核或遗忘原实例）。
 func (pm *ProcessManager) running() bool {
 	id := pm.currentIdentity()
-	if pm.matches(id) {
+	switch pm.probe(id) {
+	case processOwned:
+		return true
+	case processGone:
+		if id.PID > 0 {
+			pm.clearIdentity(id)
+			logger.Printf("sing-box 实例已退出或进程身份不再匹配（PID %d），停止追踪", id.PID)
+		}
+		return false
+	default:
 		return true
 	}
-	if id.PID != 0 {
-		pm.clearIdentity(id)
-	}
-	return false
 }
 
 func (pm *ProcessManager) start() error {
@@ -374,29 +482,83 @@ func (pm *ProcessManager) start() error {
 		pm.clearIdentity(id)
 		return fmt.Errorf("保存进程身份失败: %w", err)
 	}
-	go func() { _ = cmd.Wait(); pm.clearIdentity(id); pm.closeCoreJob() }()
+	go func() {
+		waitErr := cmd.Wait()
+		pm.clearIdentity(id)
+		pm.closeCoreJob()
+		pm.reportCoreExit(id, waitErr)
+	}()
 	return nil
 }
 
+// SetCoreExitHandler 注册内核意外退出回调（管理器发起的停止不会触发）。
+// 回调在进程回收后同步调用，实现方需要自行异步化，避免阻塞回收路径。
+func (pm *ProcessManager) SetCoreExitHandler(handler func(pid int, reason string)) {
+	pm.exitMu.Lock()
+	pm.exitHandler = handler
+	pm.exitMu.Unlock()
+}
+
+// reportCoreExit 区分主动停止与意外退出：只有确认不是管理器发起的停止才记为意外退出，
+// 记录退出原因并交给上层决定是否自动重启。
+func (pm *ProcessManager) reportCoreExit(id processIdentity, waitErr error) {
+	reason := "退出状态未知"
+	if waitErr != nil {
+		reason = waitErr.Error()
+	}
+	pm.exitMu.Lock()
+	expected := pm.expectedExit == id
+	if expected {
+		pm.expectedExit = processIdentity{}
+	}
+	handler := pm.exitHandler
+	pm.exitMu.Unlock()
+	if expected {
+		logger.Printf("sing-box 已停止（PID %d）", id.PID)
+		return
+	}
+	logger.Printf("sing-box 意外退出（PID %d）：%s", id.PID, reason)
+	if handler != nil {
+		handler(id.PID, reason)
+	}
+}
+
 func (pm *ProcessManager) stop() error {
-	// 关闭 Job Object 句柄会终止仍在运行的内核（Windows 桌面 4.1）。
-	defer pm.closeCoreJob()
 	id := pm.currentIdentity()
 	if id.PID == 0 {
+		// 关闭 Job Object 句柄会终止仍在运行的内核（Windows 桌面 4.1）。
+		pm.closeCoreJob()
 		return nil
 	}
 	if id.DesktopTun {
 		// TUN 内核由系统授权助手持有，普通信号无法终止。
-		return pm.stopDesktopTunCore(id)
+		err := pm.stopDesktopTunCore(id)
+		if err == nil {
+			pm.closeCoreJob()
+		}
+		return err
 	}
-	if !pm.matches(id) {
+	switch pm.probeFresh(id) {
+	case processOwned:
+	case processGone:
+		// 确认实例已不在：清掉残留身份，不算失败。
 		pm.clearIdentity(id)
+		pm.closeCoreJob()
 		return nil
+	default:
+		// 无法核实身份时不发信号、也不清身份或关闭 Job 句柄：
+		// 内核可能仍在转发流量，静默当成已停止正是“失去控制权”的入口。
+		return fmt.Errorf("无法核实 sing-box 进程身份（PID %d），未发送停止信号；请稍后重试", id.PID)
 	}
+	// 先登记主动停止，再发信号：内核退出后回收路径据此不把它记为意外退出。
+	pm.exitMu.Lock()
+	pm.expectedExit = id
+	pm.exitMu.Unlock()
 	if err := pm.stopProcess(id); err != nil {
 		return err
 	}
 	pm.clearIdentity(id)
+	pm.closeCoreJob()
 	return nil
 }
 
@@ -955,9 +1117,23 @@ func (pm *ProcessManager) InstallKernel(candidate string) error {
 	return fmt.Errorf("新内核未通过健康检查，已恢复旧内核: %w", err)
 }
 
+// relayLockTimeout 等待旧转发器释放锁：管理器重启时旧内核可能仍在收尾，几秒内退不干净。
+// relayReadyTimeout 必须大于锁等待，父进程才能读到转发器给出的失败原因而不是先超时。
+const (
+	relayLockTimeout  = 5 * time.Second
+	relayReadyTimeout = 8 * time.Second
+)
+
 // RunLogRelay 仅供主程序固定内部模式调用。独立进程持有管道读端，使管理器退出不触发内核 SIGPIPE。
 // 转发器不接受命令；配置、日志均限制在同一数据目录，stdin EOF 后自动退出。
-func RunLogRelay(dataDir, configPath string) error {
+// 就绪前失败时把原因写回 stdout 就绪管道（首字节 0 + 说明），否则父进程只能看到 EOF。
+func RunLogRelay(dataDir, configPath string) (runErr error) {
+	reported := false
+	defer func() {
+		if runErr != nil && !reported {
+			_, _ = os.Stdout.Write(append([]byte{0}, []byte(runErr.Error())...))
+		}
+	}()
 	dataDir = absolutePath(dataDir)
 	configPath = absolutePath(configPath)
 	rel, err := filepath.Rel(dataDir, configPath)
@@ -974,7 +1150,7 @@ func RunLogRelay(dataDir, configPath string) error {
 		return err
 	}
 	defer f.Close()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(relayLockTimeout)
 	for {
 		err = tryLock(f)
 		if err == nil {
@@ -997,7 +1173,9 @@ func RunLogRelay(dataDir, configPath string) error {
 	if err := os.Chmod(filepath.Join(logDir, "singbox.log"), 0600); err != nil {
 		return err
 	}
-	if _, err := os.Stdout.Write([]byte{1}); err != nil {
+	_, err = os.Stdout.Write([]byte{1})
+	reported = true
+	if err != nil {
 		return err
 	}
 	os.Stdout.Close()
@@ -1049,10 +1227,18 @@ func (pm *ProcessManager) startLogRelay() (*os.File, error) {
 	go func() {
 		var b [1]byte
 		_, err := io.ReadFull(readyRead, b[:])
-		if err == nil && b[0] != 1 {
-			err = fmt.Errorf("日志转发器应答无效")
+		switch {
+		case err == nil && b[0] == 1:
+			ready <- nil
+		case err == nil && b[0] == 0:
+			// 就绪前失败会附上原因；读到 EOF 再返回，避免只留给用户一个笼统的 EOF。
+			msg, _ := io.ReadAll(io.LimitReader(readyRead, 4096))
+			ready <- fmt.Errorf("日志转发器启动失败: %s", strings.TrimSpace(string(msg)))
+		case err == nil:
+			ready <- fmt.Errorf("日志转发器应答无效")
+		default:
+			ready <- fmt.Errorf("日志转发器未就绪: %w", err)
 		}
-		ready <- err
 	}()
 	select {
 	case err := <-ready:
@@ -1061,7 +1247,7 @@ func (pm *ProcessManager) startLogRelay() (*os.File, error) {
 			return nil, err
 		}
 		return output, nil
-	case <-time.After(3 * time.Second):
+	case <-time.After(relayReadyTimeout):
 		output.Close()
 		return nil, fmt.Errorf("日志转发器就绪超时")
 	}

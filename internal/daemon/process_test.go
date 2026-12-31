@@ -3,7 +3,9 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -464,5 +466,182 @@ func TestManagerExitKeepsKernelAndDetachedRedactedLogging(t *testing.T) {
 	}
 	if err := fileutil.CheckPrivateFile(filepath.Join(dir, "logs", "singbox.log")); strings.Contains(string(logs), "relay-private-secret") || !strings.Contains(string(logs), "[REDACTED]") || err != nil {
 		t.Fatalf("unsafe detached logs: %s / %v", logs, err)
+	}
+}
+
+// 复核身份时读不到进程信息（如 macOS 上 lsof/ps 超时）不能当作内核已退出：
+// 否则仍在转发流量的实例会被静默放弃，状态显示未运行、停止无效、配置应用也不再重启它。
+func TestTransientInspectFailureKeepsTrackedInstance(t *testing.T) {
+	pm := newHelperManager(t)
+	id := processIdentity{PID: os.Getpid(), Created: 42, Executable: pm.singboxPath, Config: pm.configPath, Directory: pm.dataDir}
+	pm.identity = id
+	if err := pm.saveIdentity(id); err != nil {
+		t.Fatal(err)
+	}
+	pm.inspect = func(int) (processIdentity, error) {
+		return processIdentity{}, errors.New("lsof: 暂时无法读取进程信息")
+	}
+	if !pm.IsRunning() || pm.GetPID() != id.PID {
+		t.Fatal("暂时无法核实时把仍在运行的内核判定为未运行")
+	}
+	if pm.currentIdentity() != id {
+		t.Fatal("暂时无法核实时清掉了进程身份")
+	}
+	if _, err := os.Stat(pm.pidFile); err != nil {
+		t.Fatalf("暂时无法核实时删掉了身份文件: %v", err)
+	}
+	err := pm.Stop()
+	if err == nil || !strings.Contains(err.Error(), "无法核实") {
+		t.Fatalf("暂时无法核实却被当成停止成功: %v", err)
+	}
+	if pm.currentIdentity() != id {
+		t.Fatal("停止失败后丢了进程身份")
+	}
+	// 清理：让 cleanup 的 Stop 看到已停止状态，避免对测试进程自身发信号。
+	pm.clearIdentity(id)
+	pm.inspect = func(int) (processIdentity, error) { return processIdentity{}, errForeignProcess }
+}
+
+// 只有确认不是受管实例（PID 被复用、参数不符）时才清除身份和身份文件。
+func TestConfirmedForeignProcessClearsIdentity(t *testing.T) {
+	pm := newHelperManager(t)
+	id := processIdentity{PID: os.Getpid(), Created: 42, Executable: pm.singboxPath, Config: pm.configPath, Directory: pm.dataDir}
+	pm.identity = id
+	if err := pm.saveIdentity(id); err != nil {
+		t.Fatal(err)
+	}
+	pm.inspect = func(int) (processIdentity, error) {
+		return processIdentity{}, fmt.Errorf("进程参数不属于此管理器: %w", errForeignProcess)
+	}
+	if pm.IsRunning() || pm.GetPID() != 0 {
+		t.Fatal("PID 被复用的进程被当成受管实例")
+	}
+	if pm.currentIdentity().PID != 0 {
+		t.Fatal("确认不是受管实例后仍保留身份")
+	}
+	if _, err := os.Stat(pm.pidFile); !os.IsNotExist(err) {
+		t.Fatalf("确认失联后没有删除身份文件: %v", err)
+	}
+}
+
+// 状态查询每次都核实要 fork lsof/ps，短时间内的“确认存活”结果应复用。
+func TestStatusReusesRecentlyVerifiedIdentity(t *testing.T) {
+	pm := newHelperManager(t)
+	id := processIdentity{PID: os.Getpid(), Created: 42, Executable: pm.singboxPath, Config: pm.configPath, Directory: pm.dataDir}
+	pm.identity = id
+	calls := 0
+	pm.inspect = func(int) (processIdentity, error) { calls++; return id, nil }
+	if !pm.IsRunning() || pm.GetPID() != id.PID || !pm.IsRunning() {
+		t.Fatal("刚核实过的实例被判定为未运行")
+	}
+	if calls != 1 {
+		t.Fatalf("短时间内重复核实了 %d 次进程身份", calls)
+	}
+	pm.clearIdentity(id)
+}
+
+// 转发器在就绪前失败时必须把原因写回就绪管道，否则父进程只能看到一个 EOF。
+func TestLogRelayReportsStartupFailureReason(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := fileutil.PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(exe, "--internal-log-relay", dir, filepath.Join(dir, "missing.json")).Output()
+	if err == nil {
+		t.Fatal("缺少配置时转发器却报告成功")
+	}
+	if len(out) == 0 || out[0] != 0 {
+		t.Fatalf("失败原因没有写回就绪管道: %q", out)
+	}
+	if !strings.Contains(string(out[1:]), "missing.json") {
+		t.Fatalf("失败原因不明确: %q", out)
+	}
+}
+
+// 父进程要把转发器的失败原因报出来，而不是笼统的 EOF。
+func TestStartLogRelaySurfacesFailureReason(t *testing.T) {
+	pm := newHelperManager(t)
+	if err := os.Remove(pm.configPath); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pm.startLogRelay()
+	if err == nil {
+		t.Fatal("配置缺失时日志转发器却启动成功")
+	}
+	if !strings.Contains(err.Error(), "missing") && !strings.Contains(err.Error(), "no such file") {
+		t.Fatalf("父进程没有拿到转发器的失败原因: %v", err)
+	}
+	if strings.Contains(err.Error(), ": EOF") {
+		t.Fatalf("失败原因退化成 EOF: %v", err)
+	}
+}
+
+// 旧转发器退出需要几秒时（旧内核仍在收尾），新转发器要等得到锁而不是 2 秒就失败。
+func TestLogRelayWaitsForSlowPreviousRelay(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := fileutil.PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := openLockFile(filepath.Join(dir, "singbox-relay.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := tryLock(lock); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "--internal-log-relay", dir, configPath)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	// 超过旧的 2 秒等待：只有等锁放宽后转发器才能接手。
+	time.Sleep(2500 * time.Millisecond)
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.ReadFull(stdout, b[:])
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil || b[0] != 1 {
+			t.Fatalf("等待旧转发器释放锁后仍未就绪: %v %q", err, b)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("转发器没有在锁释放后就绪")
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("转发器退出异常: %v", err)
 	}
 }

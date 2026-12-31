@@ -96,6 +96,7 @@ func (s *Server) migrationRollback(c *gin.Context) {
 	}
 	data.Settings.AutoApply = false
 	data.Settings.AutoStartSingBox = settings.AutoStartSingBox
+	data.Settings.AutoRestartSingBox = settings.AutoRestartSingBox
 	if err = s.store.Replace(&data); err != nil {
 		c.JSON(500, gin.H{"error": "恢复失败"})
 		return

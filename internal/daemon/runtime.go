@@ -31,8 +31,13 @@ func (pm *ProcessManager) WithRuntime(ctx context.Context, fn func(RuntimeTarget
 		return err
 	}
 	id := pm.currentIdentity()
-	if !pm.matches(id) {
+	switch pm.probe(id) {
+	case processOwned:
+	case processGone:
 		return ErrRuntimeStopped
+	default:
+		// 暂时无法核实内核状态：与生命周期操作一样按“忙”拒绝，等待下一次刷新。
+		return ErrRuntimeBusy
 	}
 	if id.ConfigHash == "" {
 		return ErrRuntimeChanged

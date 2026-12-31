@@ -109,7 +109,7 @@ func inspectProcess(pid int) (processIdentity, error) {
 	}
 	args, err := windows.DecomposeCommandLine(line)
 	if err != nil || len(args) != 4 || args[1] != "run" || args[2] != "-c" || !filepath.IsAbs(args[3]) {
-		return processIdentity{}, fmt.Errorf("进程参数不属于此管理器")
+		return processIdentity{}, fmt.Errorf("进程参数不属于此管理器: %w", errForeignProcess)
 	}
 	created, err := processCreationTime(handle)
 	if err != nil {
@@ -155,6 +155,10 @@ func (pm *ProcessManager) stopProcess(id processIdentity) error {
 	}
 	return nil
 }
+
+// stopStrayCores 在 Windows 桌面由 Job Object（关闭句柄即终止内核）与身份文件恢复兜底，
+// 不额外扫描进程，避免误杀其他用户的内核。
+func (pm *ProcessManager) stopStrayCores() {}
 
 func interruptCore(handle windows.Handle, pid uint32) bool {
 	attached, _, _ := attachConsole.Call(uintptr(pid))

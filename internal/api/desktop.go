@@ -25,7 +25,11 @@ func (s *Server) startDesktopCore() error {
 	} else if err != nil {
 		return err
 	}
-	return s.startInstalledDesktopCore()
+	if err := s.startInstalledDesktopCore(); err != nil {
+		return err
+	}
+	logger.Printf("已随桌面应用启动 sing-box")
+	return nil
 }
 
 // Called under operationMu, including when the first kernel is installed.
@@ -85,7 +89,6 @@ func (s *Server) startDesktopCoreAfterJail() error {
 	if err := s.processManager.Start(); err != nil {
 		return err
 	}
-	logger.Printf("已随桌面应用启动 sing-box")
 	return nil
 }
 
@@ -103,6 +106,8 @@ func (s *Server) StopDesktopCore() error {
 	s.operationMu.Lock()
 	defer s.operationMu.Unlock()
 	s.desktopStopping = true
+	// 应用退出：取消排队中的内核自动重启，避免退出过程中重新拉起内核。
+	s.cancelCoreRestartLocked()
 	ctx, cancel := desktopProxyWriteContext()
 	defer cancel()
 	return errors.Join(s.desktopProxy.restore(ctx), s.processManager.Stop())
