@@ -323,6 +323,9 @@ func (s *Server) setupRoutes() {
 		api.PUT("/settings/auto-restart", s.updateCoreAutoRestart)
 		s.setupSettingsBackupRoutes(api)
 
+		// 本机可用的代理地址候选（局域网访问开关开启时供面板选择）
+		api.GET("/system/addresses", s.getLocalAddresses)
+
 		// 系统 hosts
 		api.GET("/system-hosts", s.getSystemHosts)
 

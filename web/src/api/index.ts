@@ -161,6 +161,16 @@ export const monitorApi = {
   singboxLogs: (lines: number = 200) => api.get(`/monitor/logs/singbox?lines=${lines}`),
 };
 
+// 本机代理地址候选 API：mixed 只监听 IPv4，候选来自运行 sing-box 主机的网卡
+export interface LocalAddressCandidate {
+  interface: string;
+  address: string;
+}
+
+export const systemApi = {
+  addresses: (signal?: AbortSignal) => api.get<{ data: LocalAddressCandidate[] }>('/system/addresses', { signal }),
+};
+
 // 节点 API
 export const nodeApi = {
   getAll: () => api.get('/nodes'),
