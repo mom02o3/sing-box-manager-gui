@@ -287,7 +287,7 @@ func run(desktop bool) error {
 		}()
 		server.StartDesktopProxyMonitor(ctx)
 	} else {
-		server.RecoverAgentOperations()
+		server.RecoverStartup(ctx)
 		if _, err := os.Stat(filepath.Join(dataDir, "setup-token")); err == nil {
 			logger.Printf("首次登录初始化令牌文件: %s", filepath.Join(dataDir, "setup-token"))
 		}

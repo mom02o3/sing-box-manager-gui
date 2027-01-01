@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/xiaobei/singbox-manager/internal/fileutil"
@@ -385,6 +386,10 @@ func (pm *ProcessManager) running() bool {
 }
 
 func (pm *ProcessManager) start() error {
+	return pm.startMatching("")
+}
+
+func (pm *ProcessManager) startMatching(checkedHash string) error {
 	if pm.running() {
 		return fmt.Errorf("sing-box 已经在运行")
 	}
@@ -394,6 +399,11 @@ func (pm *ProcessManager) start() error {
 	}
 	if err := pm.validatePlatformConfig(raw); err != nil {
 		return err
+	}
+	hash := sha256.Sum256(raw)
+	configHash := hex.EncodeToString(hash[:])
+	if checkedHash != "" && checkedHash != configHash {
+		return errors.New("开机检查后核心配置已变化，请重新检查")
 	}
 	configuredJail := configJailNetnsPath(raw)
 	jailInConfig := configuredJail != "" || configHasJailInbound(raw)
@@ -442,10 +452,9 @@ func (pm *ProcessManager) start() error {
 		if err != nil {
 			return err
 		}
-		hash := sha256.Sum256(raw)
 		id := processIdentity{
 			PID: pid, Created: time.Now().UnixNano(), Executable: pm.singboxPath,
-			Config: pm.configPath, Directory: pm.dataDir, ConfigHash: hex.EncodeToString(hash[:]), DesktopTun: true,
+			Config: pm.configPath, Directory: pm.dataDir, ConfigHash: configHash, DesktopTun: true,
 		}
 		pm.mu.Lock()
 		pm.identity = id
@@ -477,8 +486,7 @@ func (pm *ProcessManager) start() error {
 		}
 		return fmt.Errorf("启动后的进程身份验证失败: %v", err)
 	}
-	hash := sha256.Sum256(raw)
-	id.ConfigHash = hex.EncodeToString(hash[:])
+	id.ConfigHash = configHash
 	pm.mu.Lock()
 	pm.identity = id
 	pm.mu.Unlock()
@@ -574,7 +582,11 @@ func (pm *ProcessManager) Start() error {
 	if err := pm.checkPath(pm.singboxPath, pm.configPath); err != nil {
 		return err
 	}
-	if err := pm.start(); err != nil {
+	return pm.startHealthy("")
+}
+
+func (pm *ProcessManager) startHealthy(checkedHash string) error {
+	if err := pm.startMatching(checkedHash); err != nil {
 		return err
 	}
 	if err := pm.healthy(); err != nil {
@@ -658,12 +670,28 @@ func (pm *ProcessManager) checkPath(binary, config string) error {
 	if err := pm.checkPlatformConfig(config); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	return pm.runCheck(context.Background(), binary, config, 20*time.Second)
+}
+
+func (pm *ProcessManager) runCheck(parent context.Context, binary, config string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "check", "-c", config)
 	cmd.Dir = pm.dataDir
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("配置检查超时（%v 秒）: %w", timeout.Seconds(), context.DeadlineExceeded)
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signal() == syscall.SIGKILL {
+				return errors.New("配置检查进程被外部终止（SIGKILL），请检查系统内存和内核日志")
+			}
+		}
 		raw, _ := os.ReadFile(config)
 		detail := logger.Redact(configRedactor(raw)(strings.TrimSpace(string(output))))
 		if len(detail) > 2048 {
@@ -685,6 +713,10 @@ func (pm *ProcessManager) CheckConfig(raw []byte) error {
 	return pm.checkCandidate(pm.singboxPath, raw)
 }
 func (pm *ProcessManager) checkCandidate(binary string, raw []byte) error {
+	return pm.withCandidate(raw, func(path string) error { return pm.checkPath(binary, path) })
+}
+
+func (pm *ProcessManager) withCandidate(raw []byte, check func(string) error) error {
 	if !json.Valid(raw) {
 		return fmt.Errorf("配置必须是合法 JSON")
 	}
@@ -707,7 +739,7 @@ func (pm *ProcessManager) checkCandidate(binary string, raw []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return pm.checkPath(binary, path)
+	return check(path)
 }
 
 // ApplyConfig 是手动和自动应用的唯一事务入口。停止状态只验证和落盘，不隐式启动。

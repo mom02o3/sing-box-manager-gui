@@ -87,6 +87,7 @@ type Server struct {
 	fetchSubscription func(*storage.Subscription) error
 	probeRuleSet      func(context.Context, string) (int, error) // 测试替换，默认直连请求
 	bootID            func() string
+	bootWarning       atomic.Pointer[bootStatus]
 	router            *gin.Engine
 	sbmPath           string // sbm 可执行文件路径
 	port              int    // Web 服务端口
@@ -332,6 +333,7 @@ func (s *Server) setupRoutes() {
 
 		// 服务管理
 		api.GET("/service/status", s.getServiceStatus)
+		api.PUT("/service/boot-recovery", s.updateBootRecovery)
 		api.POST("/service/start", s.startService)
 		api.POST("/service/stop", s.stopService)
 		api.POST("/service/restart", s.restartService)
@@ -1132,10 +1134,11 @@ func (s *Server) getServiceStatus(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"data": gin.H{
-			"running":     running,
-			"pid":         pid,
-			"version":     version,
-			"sbm_version": s.version,
+			"running":       running,
+			"pid":           pid,
+			"version":       version,
+			"sbm_version":   s.version,
+			"boot_recovery": s.bootStatus(s.store.GetSettings()),
 		},
 	})
 }
@@ -1152,10 +1155,8 @@ func (s *Server) startService(c *gin.Context) {
 		return
 	}
 	if s.store.GetSettings().DeploymentRole == "gateway" {
-		if err := s.applyManagedConfig(); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
+		s.applyAndStartGateway(c)
+		return
 	}
 	if err := s.processManager.Start(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -1182,21 +1183,32 @@ func (s *Server) stopService(c *gin.Context) {
 		s.stopDNSBypass(c)
 		return
 	}
+	pauseErr := error(nil)
+	if settings.DeploymentRole == "gateway" {
+		// 先持久化暂停，避免停止后立即断电导致下次意外自启。
+		pauseErr = s.setBootPaused(true)
+	}
 	if err := s.processManager.Stop(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if pauseErr != nil {
+		c.JSON(http.StatusOK, gin.H{"message": "服务已停止", "warning": "服务已停止，但无法暂停开机恢复，请检查数据目录权限和空间"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "服务已停止"})
 }
 
 func (s *Server) restartService(c *gin.Context) {
+	if s.store.GetSettings().DeploymentRole == "gateway" {
+		s.operationMu.Lock()
+		defer s.operationMu.Unlock()
+		s.applyAndStartGateway(c)
+		return
+	}
 	if s.desktop {
 		s.operationMu.Lock()
 		defer s.operationMu.Unlock()
-	}
-	if s.store.GetSettings().DeploymentRole == "gateway" {
-		s.applyConfig(c)
-		return
 	}
 	if err := s.processManager.Restart(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

@@ -11,8 +11,8 @@
 | CLI 单机（普通用户、无能力） | Linux / macOS | 管理器自身身份 | 保留意图，按 mixed 降级运行 | 同上 |
 | 内置「安装后台守护」 | Linux（`systemctl --user`）/ macOS（LaunchAgent） | 服务进程（用户身份） | 同 CLI；Linux 需管理器自身持有能力，macOS 不可用 | 服务单元 + `auto_start_singbox` |
 | 手工系统级 systemd | Linux | root（可配 `AmbientCapabilities`） | 同 CLI，可 TUN | 服务单元 + `auto_start_singbox` |
-| Linux 家庭网关 `full` | Linux | 网关 helper（root） | 由网关启用流程创建，TUN 常开 | 网关服务 |
-| Linux 家庭网关 `dns` | Linux | 网关 helper（root） | 不使用 TUN（FakeIP + TProxy） | 网关服务 |
+| Linux 家庭网关 `full` | Linux | 网关 helper（root） | 由网关启用流程创建，TUN 常开 | 网关服务；须显式开启完整网关开机恢复 |
+| Linux 家庭网关 `dns` | Linux | 网关 helper（root） | 不使用 TUN（FakeIP + TProxy） | 网关服务；已启用的旁路在重启后自动恢复 |
 | Windows CLI | Windows | 管理器自身身份 | **不支持 TUN**，固定置灰 | `auto_start_singbox` |
 
 数据目录：桌面应用使用 `os.UserConfigDir()/singbox-manager-desktop`（macOS `~/Library/Application Support/`、Windows `%APPDATA%`、Linux `~/.config/`）；CLI 默认 `~/.singbox-manager`（Windows `%LOCALAPPDATA%\singbox-manager`）。一个数据目录只允许一个实例，不要把 root 与用户级服务混用同一目录（属主不一致会直接报错并给出 `chown` 命令）。

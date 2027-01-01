@@ -112,7 +112,7 @@ A web-based management panel for [sing-box](https://github.com/SagerNet/sing-box
 
 **DNS bypass requires both router-side DNS distribution and a FakeIP static route.** It does not capture all traffic: direct-IP access, application DoH, and IPv6 may bypass it. Proxy domains receive IPv4 FakeIP only for A queries; non-A queries return empty answers. Device-specific DNS policies require preserving the original client source address.
 
-Existing standalone installations remain standalone; existing `gateway` configurations without `access_mode` retain full gateway behavior. Saving a draft does not activate gateway mode. Following a host reboot, gateway takeover requires recovery, checks, and explicit re-application.
+Existing standalone installations remain standalone; existing `gateway` configurations without `access_mode` retain full gateway behavior. Saving a draft does not activate gateway mode. After a host reboot, an enabled DNS bypass checks and resumes takeover automatically; full gateway takeover still requires recovery, checks, and explicit re-application unless boot recovery has been explicitly enabled.
 
 Connection statistics and STUN rules only cover traffic that actually passes through this instance. Runtime controls require the core's Clash API; setting the control port to `0` disables them. See the guides below for deployment and migration details.
 
@@ -444,7 +444,7 @@ MIT License
 
 **DNS 旁路必须同时配置主路由下发 DNS 和 FakeIP 静态路由。** 它不接管所有流量：直接访问 IP、应用 DoH 和 IPv6 都可能绕过旁路。代理域名仅 A 查询返回 IPv4 FakeIP，非 A 查询返回空应答；按设备区分 DNS 策略还要求保留终端原始来源地址。
 
-升级后旧单机仍为单机，未设置 `access_mode` 的旧 `gateway` 配置保持完整网关行为。保存草案不等于启用接管；主机重启后，网关接管需要恢复、检查并显式重新应用。
+升级后旧单机仍为单机，未设置 `access_mode` 的旧 `gateway` 配置保持完整网关行为。保存草案不会启用接管。主机重启后，已启用的 DNS 旁路会自动检查并恢复接管；完整网关默认仍须恢复、检查并显式重新应用，只有显式开启开机恢复后才自动恢复。
 
 连接统计和 STUN 规则仅覆盖真正经过当前实例的流量。运行控制依赖内核 Clash API，将控制端口设为 `0` 会停用这些能力。具体部署与迁移步骤见下方文档。
 

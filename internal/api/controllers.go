@@ -11,6 +11,8 @@ type processController interface {
 	StoreConfig([]byte) error
 	RestoreConfig([]byte) error
 	CheckConfig([]byte) error
+	PrepareBoot(context.Context, []byte) (func() error, error)
+	StopForGatewayBoot(context.Context, []byte) error
 	Version() (string, error)
 	Start() error
 	Stop() error
@@ -21,6 +23,8 @@ type processController interface {
 	SetConfigPath(string)
 }
 type gatewayController interface {
+	ResumeDNS(context.Context, gateway.Config) (gateway.Status, error)
+	ResumeFull(context.Context, gateway.Config) (gateway.Status, error)
 	Check(context.Context, string, gateway.Config) (gateway.CheckResult, error)
 	Apply(context.Context, string, gateway.Config) (gateway.Status, error)
 	Status(context.Context) (gateway.Status, error)

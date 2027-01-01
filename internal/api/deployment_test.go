@@ -15,11 +15,13 @@ import (
 )
 
 type fakeProcess struct {
-	path      string
-	running   bool
-	failStart bool
-	applies   int
-	checks    int
+	path        string
+	running     bool
+	failStart   bool
+	applies     int
+	checks      int
+	bootStopErr error
+	bootStops   int
 }
 
 func (p *fakeProcess) ApplyConfig(b []byte) error   { p.applies++; return os.WriteFile(p.path, b, 0600) }
@@ -27,6 +29,21 @@ func (p *fakeProcess) RestoreConfig(b []byte) error { return p.ApplyConfig(b) }
 func (p *fakeProcess) StoreConfig(b []byte) error   { return os.WriteFile(p.path, b, 0600) }
 func (p *fakeProcess) CheckConfig([]byte) error     { p.checks++; return nil }
 func (*fakeProcess) Version() (string, error)       { return "sing-box version 1.14.1", nil }
+func (p *fakeProcess) PrepareBoot(ctx context.Context, raw []byte) (func() error, error) {
+	return func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return p.Start()
+	}, p.CheckConfig(raw)
+}
+func (p *fakeProcess) StopForGatewayBoot(context.Context, []byte) error {
+	if p.bootStopErr != nil {
+		return p.bootStopErr
+	}
+	p.bootStops++
+	return p.Stop()
+}
 func (p *fakeProcess) Start() error {
 	if p.failStart {
 		p.failStart = false
@@ -43,6 +60,10 @@ func (p *fakeProcess) GetPID() int            { return 0 }
 func (p *fakeProcess) SetConfigPath(s string) { p.path = s }
 
 type fakeGateway struct {
+	rebooted                  bool
+	waitNetwork               bool
+	resumeFailure             *gateway.Finding
+	resumes, fullResumes      int
 	restoreUpdateFirst        bool
 	statusCalls               atomic.Int32
 	ipv6                      *gateway.IPv6Status
@@ -76,7 +97,7 @@ func (g *fakeGateway) Apply(_ context.Context, _ string, c gateway.Config) (gate
 }
 func (g *fakeGateway) Status(context.Context) (gateway.Status, error) {
 	g.statusCalls.Add(1)
-	return gateway.Status{Applied: g.applied, ConfigDigest: g.digest, IPv6: g.ipv6}, nil
+	return gateway.Status{Applied: g.applied, Rebooted: g.rebooted, RecoveryRequired: g.rebooted, ConfigDigest: g.digest, IPv6: g.ipv6}, nil
 }
 func (g *fakeGateway) Rollback(ctx context.Context) (gateway.Status, error) {
 	g.rollbackCount++
@@ -87,6 +108,32 @@ func (g *fakeGateway) Rollback(ctx context.Context) (gateway.Status, error) {
 	}
 	g.applied = false
 	return gateway.Status{}, nil
+}
+
+func (g *fakeGateway) ResumeDNS(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	g.resumes++
+	return g.resume(ctx, c)
+}
+
+func (g *fakeGateway) ResumeFull(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	g.fullResumes++
+	return g.resume(ctx, c)
+}
+
+func (g *fakeGateway) resume(ctx context.Context, c gateway.Config) (gateway.Status, error) {
+	if g.resumeFailure != nil {
+		return gateway.Status{Rebooted: true, RecoveryRequired: true, Findings: []gateway.Finding{*g.resumeFailure}}, errors.New("preflight failed")
+	}
+	if g.waitNetwork {
+		g.waitNetwork = false
+		return gateway.Status{Rebooted: true, RecoveryRequired: true, Findings: []gateway.Finding{{Severity: "error", Code: "lan_address"}}}, errors.New("network unavailable")
+	}
+	g.rebooted = false
+	_, err := g.Apply(ctx, "gateway", c)
+	if err != nil {
+		return gateway.Status{}, err
+	}
+	return g.Status(ctx)
 }
 
 func TestGatewayRestoreFinishesPendingIPv6UpdateAndActiveGateway(t *testing.T) {
