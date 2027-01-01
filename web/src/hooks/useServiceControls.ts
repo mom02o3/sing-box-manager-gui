@@ -15,10 +15,11 @@ export default function useServiceControls(showError?: (title: string, error: un
   const serviceAction = useStore((state) => state.serviceAction);
   const runServiceAction = useStore((state) => state.runServiceAction);
   const dnsBypass = settings?.deployment_role === 'gateway' && settings.gateway?.access_mode === 'dns';
-  const needsDNSBypassEnable = dnsBypass && !settings.gateway?.enabled;
+  const gatewayRole = settings?.deployment_role === 'gateway';
+  const needsGatewayEnable = gatewayRole && !settings.gateway?.enabled;
 
   const controlService = async (action: ServiceAction) => {
-    if (action === 'start' && needsDNSBypassEnable) {
+    if (action === 'start' && needsGatewayEnable) {
       navigate('/gateway');
       return;
     }
@@ -40,5 +41,5 @@ export default function useServiceControls(showError?: (title: string, error: un
     }
   };
 
-  return { serviceAction, needsDNSBypassEnable, controlService };
+  return { serviceAction, needsGatewayEnable, controlService };
 }

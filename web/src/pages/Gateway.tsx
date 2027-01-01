@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, Input, Switch, Tab, Tabs } from '@nextui-org/react';
 import { AppSelect, SelectItem } from '../components/AppSelect';
+import BootRecovery from '../components/BootRecovery';
 import GatewayClients from '../components/GatewayClients';
 import { Plus, Trash2 } from 'lucide-react';
 import { errorMessage, gatewayApi, settingsApi } from '../api';
 import { useStore } from '../store';
-import type { DevicePolicy, GatewayConfig, Settings } from '../store';
+import type { BootRecoveryStatus, DevicePolicy, GatewayConfig, Settings } from '../store';
 import { toast } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import ListInput from '../components/ListInput';
@@ -19,6 +20,9 @@ const defaultGateway: GatewayConfig = {
   dhcp: { enabled: false, range_start: '', range_end: '', lease_time: '12h', reservations: [] },
 };
 interface GatewayStatus {
+  boot_recovery?: BootRecoveryStatus;
+  sbm_version?: string;
+  core_running?: boolean;
   platform: string; role: string; access_mode?: 'full' | 'dns'; enabled: boolean;
   helper?: { ipv6?: { prefixes: string[]; generation: number; updated_at: string; error?: string } };
   warnings: string[];
@@ -30,6 +34,8 @@ export default function Gateway() {
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [result, setResult] = useState<{ title: string; data: unknown } | null>(null);
   const [error, setError] = useState('');
+  // 发布流程的错误紧邻操作按钮显示；页面较长，仅在顶部显示容易被错过。
+  const [deployError, setDeployError] = useState('');
   const [busy, setBusy] = useState('');
   const [confirmation, setConfirmation] = useState<'apply' | 'rollback' | 'restart' | null>(null);
   const [saved, setSaved] = useState(false);
@@ -82,12 +88,14 @@ export default function Gateway() {
 
   const edit = (changes: Partial<Settings>) => {
     setDraft((previous) => previous ? { ...previous, ...changes } : previous);
-    setSaved(false); setChecked(false); setResult(null);
+    setSaved(false); setChecked(false); setResult(null); setDeployError('');
   };
 
   const action = async (name: 'save' | 'preview' | 'check' | 'apply' | 'rollback' | 'restart') => {
     if (!draft) return;
-    setBusy(name); setError('');
+    setBusy(name); setError(''); setDeployError('');
+    if (name !== 'save') setResult(null);
+    if (name === 'check' || name === 'apply' || name === 'rollback') setChecked(false);
     try {
       if (name === 'save') {
         const response = await gatewayApi.save(draft);
@@ -99,7 +107,15 @@ export default function Gateway() {
         const response = name === 'preview' ? await gatewayApi.preview(draft) : await gatewayApi.check(draft);
         setResult({ title: name === 'preview' ? '预期变更与资源归属' : '启用前检查', data: response.data.data });
         // 服务端始终在应用时重新检查；这里只表示用户已阅读检查结果。
-        if (name === 'check') setChecked(response.data.data?.ok === true || response.data.data?.ready === true);
+        if (name === 'check') {
+          const ready = response.data.data?.ok === true || response.data.data?.ready === true;
+          setChecked(ready);
+          if (!ready) {
+            const findings: { severity: string; message: string }[] = response.data.data?.findings || [];
+            setDeployError(findings.filter((item) => item.severity === 'error').map((item) => item.message).join('\n') || '安全预检未通过，请查看下方检查结果');
+            toast.error('安全预检未通过，原因见操作按钮下方');
+          }
+        }
       } else if (name === 'restart') {
         await gatewayApi.restartManager(); toast.success('管理服务重启已提交，请稍后重新登录');
       } else {
@@ -111,7 +127,17 @@ export default function Gateway() {
         toast.success(name === 'apply' ? '接入配置已应用，请按验证清单检查实际路径' : '已恢复项目管理的接管资源');
       }
       await refreshStatus();
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) {
+      const message = errorMessage(cause);
+      if (name === 'apply' || name === 'rollback') {
+        await Promise.allSettled([refreshStatus(), fetchServiceStatus()]);
+      }
+      if (name === 'save') setError(message);
+      else {
+        setDeployError(message);
+        toast.error('操作失败，原因见操作按钮下方');
+      }
+    }
     finally { setBusy(''); setConfirmation(null); }
   };
 
@@ -217,7 +243,11 @@ export default function Gateway() {
             </AppSelect>
 
             <div className="p-3 rounded-[3px] bg-black/40 border border-white/[0.06] text-zinc-400 space-y-1">
-              <p>HOST OS: <span className="text-white font-semibold">{status?.platform || 'UNKNOWN'}</span></p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                <span>HOST OS: <b className="text-white">{status?.platform || 'UNKNOWN'}</b></span>
+                {status?.sbm_version && <span>SBM: <b className="text-white">v{status.sbm_version}</b></span>}
+                {status?.core_running !== undefined && <span>CORE: <b className={status.core_running ? 'text-emerald-400' : 'text-amber-400'}>{status.core_running ? 'RUNNING' : 'STOPPED'}</b></span>}
+              </div>
               <p className="text-[11px] text-zinc-500">部署角色由人工指定；即便宿主系统为 Linux 也不会自动接管网关。</p>
             </div>
           </div>
@@ -246,6 +276,10 @@ export default function Gateway() {
           <p className="text-[11px] text-zinc-500">
             单机模式保留 mixed / TUN 配置，不执行 Linux 家庭接管操作。保存、预览、检查不会启用接管；只有确认应用后才改变系统。
           </p>
+
+          {gatewayRole && linux && status?.boot_recovery && status.boot_recovery.mode === (gateway.access_mode || 'full') && (
+            <BootRecovery status={status.boot_recovery} gatewayActive={status.enabled} disabled={!!busy} refresh={refreshStatus} />
+          )}
 
           {status?.enabled && (
             <div className="p-3 rounded-[3px] bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs">
@@ -491,6 +525,12 @@ export default function Gateway() {
             </Button>
           </div>
 
+          {deployError && (
+            <div role="alert" className="p-3.5 rounded-[3px] bg-rose-500/10 border border-rose-500/30 text-rose-400 whitespace-pre-wrap break-all">
+              [ERROR] {deployError}
+            </div>
+          )}
+
           {result && (
             <div className="mt-4 rounded-[3px] border border-white/[0.08] bg-[#050608] overflow-hidden">
               <div className="h-8 px-3 border-b border-white/[0.06] bg-[#0c0d12] flex items-center justify-between text-[11px] text-[#ff5722]">
@@ -552,6 +592,9 @@ export default function Gateway() {
             ? (dnsBypass ? `将在本机启用 LAN DNS 与仅针对 ${gateway.fakeip_range} 的 TCP / UDP TProxy、专用防火墙和策略路由。主路由须下发旁路 DNS 并已有 FakeIP 静态路由；终端默认网关保持原值。` : '这会修改此管理服务所在 Linux 主机的网关接管、转发、项目防火墙及可选 DHCP 服务。请确认测试设备、回程路径和维护窗口已经准备好。')
             : '将恢复此项目记录的系统状态并关闭接管。请安排主路由 DNS / 路由回退与终端缓存更新。'}
         </p>
+        {confirmation === 'apply' && status?.enabled && status.core_running === false && (
+          <p className="mt-2 text-xs text-amber-300">当前核心已停止。确认应用后会启动核心，并解除手动停止造成的开机恢复暂停。</p>
+        )}
       </ConfirmModal>
     </div>
   );

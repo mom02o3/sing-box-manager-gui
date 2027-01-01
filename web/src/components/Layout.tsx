@@ -67,7 +67,7 @@ export default function Layout({ children }: LayoutProps) {
   const navigate = useNavigate();
   const { settings, fetchSettings, serviceStatus, fetchServiceStatus } = useStore();
   const update = useUpdateStore((state) => state.status);
-  const { serviceAction, needsDNSBypassEnable, controlService } = useServiceControls();
+  const { serviceAction, needsGatewayEnable, controlService } = useServiceControls();
 
   useEffect(() => {
     if (!desktop) return;
@@ -258,7 +258,7 @@ export default function Layout({ children }: LayoutProps) {
                 </Link>
                 <button
                   type="button"
-                  title={!isRunning && needsDNSBypassEnable ? '前往部署页检查并启用 DNS 旁路' : coreActionLabel}
+                  title={!isRunning && needsGatewayEnable ? '前往部署页检查并启用网关' : coreActionLabel}
                   aria-label={coreActionLabel}
                   disabled={!serviceStatus || serviceAction !== null || (!isRunning && !settings)}
                   onClick={() => controlService(coreAction)}

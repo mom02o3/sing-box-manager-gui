@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { BootNotice } from '../components/BootRecovery';
 import RuntimeOverview from '../components/RuntimeOverview';
 import ProxyEnvironment from '../components/ProxyEnvironment';
 import DesktopSystemProxy from '../components/DesktopSystemProxy';
@@ -37,7 +38,7 @@ export default function Dashboard() {
     });
   };
 
-  const { serviceAction, needsDNSBypassEnable, controlService } = useServiceControls(showError);
+  const { serviceAction, needsGatewayEnable, controlService } = useServiceControls(showError);
 
   useEffect(() => {
     fetchSubscriptions();
@@ -80,6 +81,8 @@ export default function Dashboard() {
       </div>
 
       <RuntimeOverview />
+
+      <BootNotice status={serviceStatus?.boot_recovery} />
 
       {/* 部署说明提示 */}
       {!desktop && <div className="relative rounded-[3px] border border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d12] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden shadow-2xs">
@@ -175,7 +178,7 @@ export default function Dashboard() {
                   isDisabled={controlsDisabled || !settings || !!preparingKernel}
                   onPress={() => controlService('start')}
                 >
-                  {needsDNSBypassEnable ? '检查并启用' : '启动服务'}
+                  {needsGatewayEnable ? '检查并启用' : '启动服务'}
                 </Button>
               )}
 
